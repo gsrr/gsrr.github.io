@@ -1,0 +1,12 @@
+# Overlay for the ISOLATED e2e project only (run-e2e.sh): file outbox instead of real email and a
+# test registration config. Never use this file for a real deployment.
+services:
+  backend:
+    environment:
+      EMAIL_BACKEND: file
+      EMAIL_FROM: noreply@e2e.test
+      EMAIL_FILE_DIR: /outbox
+      REGISTRATION_CONFIG: /e2e-config/${E2E_REG_CONFIG:-registration.all.yaml}
+    volumes:
+      - ./e2e/outbox:/outbox
+      - ./e2e/config:/e2e-config:ro

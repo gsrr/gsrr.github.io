@@ -1,0 +1,43 @@
+# Backend test stack. Separate Compose project + tmpfs database: it never touches the
+# production `postgres_data` volume. Usage:
+#   docker compose -f compose.test.yaml run --rm backend-test
+#   docker compose -f compose.test.yaml down
+name: familyhub-test
+services:
+  db-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: familyhub_test
+      POSTGRES_USER: familyhub_test
+      POSTGRES_PASSWORD: familyhub_test_only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U familyhub_test -d familyhub_test']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  backend-test:
+    build:
+      context: ./backend
+      dockerfile: ../Dockerfile.backend
+    user: root
+    working_dir: /app
+    environment:
+      DB_HOST: db-test
+      DB_PORT: '5432'
+      DB_NAME: familyhub_test
+      DB_USER: familyhub_test
+      DB_PASSWORD: familyhub_test_only
+      SESSION_SECRET: test-only-session-secret-0123456789abcdefXYZ
+      APP_ORIGIN: http://testserver
+      COOKIE_SECURE: 'false'
+      EMAIL_BACKEND: memory
+      EMAIL_FROM: noreply@familyhub.test
+      TZ: Asia/Taipei
+    volumes:
+      - ./backend:/app
+    command: [sh, -c, 'pip install -q --root-user-action=ignore -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider']
+    depends_on:
+      db-test:
+        condition: service_healthy

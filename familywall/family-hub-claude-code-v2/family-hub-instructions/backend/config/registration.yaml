@@ -1,0 +1,28 @@
+# Registration security configuration (Enhancement SPEC v0.5 §6.1).
+# The backend is the authority: the frontend only shows what is enabled here.
+# The file is validated at startup; unknown module/game IDs or an empty game list stop the backend.
+# Override the path with REGISTRATION_CONFIG (e.g. mount a file into the backend container).
+registration:
+  enabled: true
+
+  security_modules:
+    - canvas_game
+    - email_verification
+
+  canvas_game:
+    selection_mode: random
+
+    games:
+      - moving_ball
+      - whack_a_mole
+      - number_sequence
+      - shape_matching
+      - odd_one_out
+      - bubble_pop
+
+    required_games: 1
+    challenge_expiry: 60
+    max_attempts: 5
+
+  email_verification:
+    expiry_seconds: 600

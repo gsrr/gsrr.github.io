@@ -1,0 +1,9 @@
+# Deployment-specific overrides, loaded automatically by `docker compose` when copied to
+# ../compose.override.yaml. This one makes the backend use ../registration.local.yaml instead of the
+# registration config baked into the image (backend/config/registration.yaml).
+services:
+  backend:
+    environment:
+      REGISTRATION_CONFIG: /app-config/registration.local.yaml
+    volumes:
+      - ./registration.local.yaml:/app-config/registration.local.yaml:ro

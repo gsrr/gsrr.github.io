@@ -1,0 +1,23 @@
+# Registration WITHOUT email verification (Canvas game only).
+# Used when no SMTP server is available. deploy.sh copies this to ../registration.local.yaml
+# (together with compose.override.example.yaml -> ../compose.override.yaml).
+# To turn email verification on later: add "- email_verification" under security_modules,
+# set EMAIL_* / SMTP_* in .env, then run `docker compose up -d`.
+registration:
+  enabled: true
+  security_modules:
+    - canvas_game
+  canvas_game:
+    selection_mode: random
+    games:
+      - moving_ball
+      - whack_a_mole
+      - number_sequence
+      - shape_matching
+      - odd_one_out
+      - bubble_pop
+    required_games: 1
+    challenge_expiry: 60
+    max_attempts: 5
+  email_verification:
+    expiry_seconds: 600

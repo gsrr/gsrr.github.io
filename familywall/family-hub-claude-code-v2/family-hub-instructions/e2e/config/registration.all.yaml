@@ -1,0 +1,12 @@
+# E2E only: the shipped defaults (both modules, all six games).
+registration:
+  enabled: true
+  security_modules: [canvas_game, email_verification]
+  canvas_game:
+    selection_mode: random
+    games: [moving_ball, whack_a_mole, number_sequence, shape_matching, odd_one_out, bubble_pop]
+    required_games: 1
+    challenge_expiry: 60
+    max_attempts: 5
+  email_verification:
+    expiry_seconds: 600
