@@ -2,7 +2,8 @@
 # One-command deployment of Family Hub (first install AND upgrade).
 #
 # Usage (run from anywhere; it works on the project folder that contains this script):
-#   sh deploy/deploy.sh --origin https://family.example.com            # behind HTTPS (Caddy/nginx)
+#   sh deploy/deploy.sh --origin https://family.example.com --caddy    # HTTPS set up automatically
+#   sh deploy/deploy.sh --origin https://family.example.com            # behind your own HTTPS proxy
 #   sh deploy/deploy.sh --origin http://192.168.1.20:8080 --lan        # plain HTTP on a home LAN
 #
 # Options:
@@ -14,7 +15,9 @@
 #   --interest-month YYYY-MM  enable automatic monthly interest from this month
 #                          (first payment on the 1st of the following month)
 #   --no-interest          disable automatic monthly interest
-#   --restore FILE         import a pg_dump file into a NEW, EMPTY database before starting
+#   --caddy                install/configure Caddy as the HTTPS front end with an automatic
+#                          Let's Encrypt certificate (root, Debian/Ubuntu; see deploy/caddy.sh)
+#   --restore FILE        import a pg_dump file into a NEW, EMPTY database before starting
 #   --yes                  do not ask for confirmation
 #
 # What it does:
@@ -25,12 +28,13 @@
 #      --restore: imports the dump (only into an empty database)
 #   5. docker compose up -d --build --wait (migrations run automatically, never destructive)
 #   6. checks health and prints the active configuration
+#   7. --caddy: sets up HTTPS (deploy/caddy.sh) and checks https://<domain>
 # It never deletes volumes or data.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
-ORIGIN="" PORT="" LAN=0 REG="" MONTH="" NOINT=0 RESTORE="" YES=0
+ORIGIN="" PORT="" LAN=0 REG="" MONTH="" NOINT=0 RESTORE="" YES=0 CADDY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --origin) ORIGIN=${2:?}; shift 2 ;;
@@ -39,9 +43,10 @@ while [ $# -gt 0 ]; do
     --registration) REG=${2:?}; shift 2 ;;
     --interest-month) MONTH=${2:?}; shift 2 ;;
     --no-interest) NOINT=1; shift ;;
+    --caddy) CADDY=1; shift ;;
     --restore) RESTORE=${2:?}; shift 2 ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -61,6 +66,9 @@ if [ -n "$MONTH" ]; then
 fi
 if [ -n "$PORT" ]; then
   echo "$PORT" | grep -Eq '^[0-9]{2,5}$' || die "--port must be a number"
+fi
+if [ "$CADDY" = 1 ] && [ "$LAN" = 1 ]; then
+  die "--caddy and --lan do not go together (Caddy is the public entry; the app stays on 127.0.0.1)"
 fi
 if [ -n "$RESTORE" ]; then
   [ -f "$RESTORE" ] || die "dump file not found: $RESTORE"
@@ -140,6 +148,9 @@ case "$REG" in
 esac
 
 docker compose config --quiet || die "docker compose configuration is invalid (check .env)"
+if [ "$CADDY" = 1 ]; then
+  sh deploy/caddy.sh --check || die "HTTPS checks failed (nothing was deployed)"
+fi
 
 # ---------------------------------------------------------------- summary + confirmation
 APP_ORIGIN=$(get_env APP_ORIGIN)
@@ -157,6 +168,7 @@ cat <<EOF
    registration  : $REG
    auto interest : $INTEREST
    restore dump  : ${RESTORE:-no}
+   https (Caddy) : $([ "$CADDY" = 1 ] && echo "set up by this script" || echo "not managed by this script")
 EOF
 if [ "$YES" != 1 ]; then
   printf 'Continue? [y/N] '
@@ -193,6 +205,11 @@ VERSION=$(docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRE
 echo "   database schema: $VERSION"
 echo "   registration: $(docker compose exec -T frontend wget -qO- http://127.0.0.1/api/auth/registration/config)"
 
+# ---------------------------------------------------------------- 7. HTTPS
+if [ "$CADDY" = 1 ]; then
+  sh deploy/caddy.sh || die "the app is running, but HTTPS is not ready yet (see above; rerun: sh deploy/caddy.sh)"
+fi
+
 say "done"
 cat <<EOF
    Open $APP_ORIGIN and register the first account (no default accounts exist).
@@ -200,6 +217,10 @@ cat <<EOF
    Logs    : docker compose logs -f backend
 EOF
 case "$APP_ORIGIN" in
-  https://*) echo "   HTTPS: make sure your reverse proxy forwards to ${BIND:-127.0.0.1}:${HTTP_PORT:-8080} (deploy/Caddyfile.example)." ;;
+  https://*)
+    if [ "$CADDY" != 1 ]; then
+      echo "   HTTPS: run 'sh deploy/caddy.sh' (Caddy, automatic certificate), or point your own reverse proxy"
+      echo "          to ${BIND:-127.0.0.1}:${HTTP_PORT:-8080} (deploy/Caddyfile.example)."
+    fi ;;
   *) echo "   Note: plain HTTP. Logins are not encrypted and Family Location will not work; use HTTPS for real use." ;;
 esac

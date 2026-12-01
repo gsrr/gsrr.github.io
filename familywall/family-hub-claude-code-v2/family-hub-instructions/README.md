@@ -34,7 +34,10 @@ e2e/                    Playwright two-user smoke test + persistence check (isol
 Copy the project folder to a Linux host with Docker + Compose v2, then:
 
 ```sh
-# behind HTTPS (recommended; see deploy/Caddyfile.example)
+# public HTTPS with automatic certificate (root, Debian/Ubuntu; installs and configures Caddy)
+sh deploy/deploy.sh --origin https://family.example.com --interest-month 2026-12 --caddy
+
+# behind your own HTTPS reverse proxy (see deploy/Caddyfile.example)
 sh deploy/deploy.sh --origin https://family.example.com --interest-month 2026-12
 
 # plain HTTP on a home/test LAN
@@ -49,6 +52,21 @@ sh deploy/deploy.sh --origin http://192.168.1.20:8080 --lan
   goes to `backups/` before anything is rebuilt.
 * **Moving to a new host:** `--restore familyhub-….dump` imports a dump into a **new, empty**
   database. It refuses to run if the database already has data.
+* **HTTPS (`--caddy`, or `sh deploy/caddy.sh` on its own after a deploy):**
+  * It checks first and changes nothing if a check fails:
+    * the origin is `https://<domain>`, a name rather than an IP address, with no port
+    * the domain resolves in DNS
+    * the script runs as root on Debian/Ubuntu
+    * ports 80 and 443 are free or already used by Caddy
+  * Then it installs Caddy from Caddy's official package repository and writes `/etc/caddy/Caddyfile`.
+    That file proxies the domain to `127.0.0.1:<port>`, and `www.<domain>` redirects to `<domain>` when
+    it points to the same address.
+  * It starts Caddy and waits until `https://<domain>/api/health` answers with a trusted certificate.
+  * Caddy obtains and renews the Let's Encrypt certificate itself. Ports 80 and 443 must be open in the
+    firewall or cloud security group.
+  * An existing Caddyfile is backed up first. A Caddyfile that serves other sites is never changed: the
+    script prints the block to add by hand instead.
+  * `--caddy` cannot be combined with `--lan`.
 * **Options:**
   * `--port N`
   * `--registration canvas|email` (`email` needs `EMAIL_BACKEND=smtp`, `SMTP_HOST`, `EMAIL_FROM` in `.env`)
@@ -248,7 +266,7 @@ APP_ORIGIN=https://family.example.com
 COOKIE_SECURE=true
 ```
 
-Example with Caddy (automatic Let's Encrypt certificates):
+Example with Caddy (automatic Let's Encrypt certificates; `sh deploy/caddy.sh` writes this for you):
 
 ```
 family.example.com {

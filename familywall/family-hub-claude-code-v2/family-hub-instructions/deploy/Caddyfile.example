@@ -1,4 +1,6 @@
 # HTTPS in front of Family Hub with Caddy (automatic Let's Encrypt certificates).
+# Automatic alternative: sh deploy/deploy.sh --origin https://<domain> --caddy  (or sh deploy/caddy.sh)
+# Manual steps:
 # 1. Point the DNS name to this host (ports 80 and 443 reachable).
 # 2. Deploy with:  sh deploy/deploy.sh --origin https://family.example.com
 #    (binds the app to 127.0.0.1:8080 and sets COOKIE_SECURE=true)
