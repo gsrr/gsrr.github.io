@@ -12,6 +12,8 @@ from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import install_error_handlers
 from app.core.registration_config import get_registration_config
+from app.external.app import create_external_app
+from app.external.context import validate_external_config
 
 # Importing the feature services registers their family hooks (removal guards, summaries) and the
 # notification after-commit publisher.
@@ -66,6 +68,7 @@ def create_app() -> FastAPI:
     )
     get_registration_config()  # fail fast on an invalid registration.yaml
     bank_interest.validate_config()  # fail fast on an invalid interest activation config
+    validate_external_config()  # unauthenticated test mode must never run on an HTTPS/production site
     install_error_handlers(application)
     application.include_router(health.router, prefix="/api")
     application.include_router(realtime.router, prefix="/api")  # WebSocket: Origin + session checked inside
@@ -75,6 +78,10 @@ def create_app() -> FastAPI:
         notifications.router,
     ):
         application.include_router(router, prefix="/api", dependencies=csrf)
+    # External API v1 (proof of concept): separate sub-app = separate, external-only OpenAPI.
+    # No authentication yet (fixed test identity, isolated test env only); cookies are not used, so
+    # website sessions never grant access. Everything returns 503 while EXTERNAL_API_ENABLED=false.
+    application.mount("/api/v1", create_external_app())
     return application
 
 

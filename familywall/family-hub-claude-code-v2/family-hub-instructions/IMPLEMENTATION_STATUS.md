@@ -3,6 +3,294 @@
 Last verified: 2026-11-27 on the test host (Ubuntu 24.04, Docker 28.1.1, Compose v2.33.1).
 Every result below was executed. Nothing is claimed from inspection alone.
 
+# Part VII — v0.7 Phase 4 PoC: Claude Code as the AI client (2026-12-01)
+
+**Status: done. All 8 natural-language requests succeeded through the REST API. No defect was found
+and no source code was changed.**
+
+- **How it was run:**
+  - Claude Code read `GET /api/v1/openapi.json` (18 operations) and `GET /api/v1/ai-instructions.md`.
+  - It chose each operation and built each HTTP request from the schema alone.
+  - Calls ran from the test host with curl to `http://localhost:8082/api/v1`, through nginx.
+  - The `familyhub-apitest` project is bound to 127.0.0.1.
+- **Not used:** PostgreSQL or the internal service functions.
+- **Identity:** switched only with `sh e2e/api-test-env.sh as bob|alice`.
+- **Not changed:** the live 8080 deployment (still up, healthy), kyotozuiryu.com, certificates.
+- **No commit, no push.**
+
+## VII.1 Requests and results
+
+The agent first called `GET /me` (getMe), as the AI instructions require. Bob is a member and
+depositor. Alice is an admin and banker.
+
+| # | User intent | Identity | Operation | HTTP request | Parameters | API response | Answer to the user |
+|---|---|---|---|---|---|---|---|
+| 1 | Add a private note 「買牛奶」 | bob | createNote | `POST /notes` | `{"title":"買牛奶"}`. `shared` was left out, so the default `false` applies | 201, `shared:false`, `category:general` | 已新增私人筆記「買牛奶」，只有你看得到。 |
+| 2 | Add a shared note 「倒垃圾」 that repeats every week | bob | createNote | `POST /notes` | `{"title":"倒垃圾","shared":true,"recurrence":"weekly"}` | 201, `shared:true`, `period_type:weekly`, `event_date:2026-12-01` (today, Asia/Taipei) | 已新增共享筆記「倒垃圾」，每週重複，從今天 2026-12-01 開始；家人都看得到。 |
+| 3 | List all accessible notes | bob | listNotes | `GET /notes?limit=100` | `limit=100` | 200, `total:3`: 倒垃圾 (Bob, shared, weekly); 倒垃圾 (Alice, shared, weekly, 2030-01-07); 買牛奶 (Bob, private). Alice's private 買牛奶 is correctly **not** listed | Lists the 3 notes with owner, sharing and repeat. |
+| 4 | Query my bank balance | bob | listBankAccounts, then getBankAccount | `GET /bank/accounts`, then `GET /bank/accounts/21d08bfc…` | path `account_id` taken from the first response | 200, `balance:300.00`, `reserved_amount:0.00`, `available_balance:300.00`, TWD, rate 5% | 你的帳戶餘額 NT$300.00，可用 NT$300.00，年利率 5%。 |
+| 5 | Request a deposit of NT$500 | bob | requestDeposit | `POST /bank/deposits` | `{"amount":"500.00"}`, header `Idempotency-Key: p4-dep-20261201-0001`. The account was left out (bob owns one) | 201, id `52807874…`, `status:pending_banker_confirmation` | 已送出存款申請 NT$500.00，目前「等待銀行管理者確認」，確認收到現金後才會入帳。 |
+| 6 | Request a withdrawal of NT$100 | bob | requestWithdrawal | `POST /bank/withdrawals` | `{"amount":"100.00"}`, header `Idempotency-Key: p4-wd-20261201-0001` | 201, id `9900a712…`, `status:pending_banker_confirmation` | 已送出提款申請 NT$100.00，金額已保留，等待銀行管理者交付現金。 |
+| 7 | Banker confirms the pending deposit; cash receipt explicitly confirmed by the user | alice | listBankRequests, then confirmBankRequest | `GET /bank/requests?status=open`, then `POST /bank/requests/52807874…/confirm` | none. Picked the only open **deposit** with `actions.banker_confirm:true`. The withdrawal was left alone because the user did not say cash was delivered | 200, `status:completed`, `ledger_transaction_id:f5f2b47d…` | 已確認收到 Bob 的存款 NT$500.00，已入帳。另有一筆 NT$100.00 提款待你交付現金。 |
+| 8 | Query unread notifications | alice and bob | getUnreadNotificationCount, then listNotifications | `GET /notifications/unread-count`, then `GET /notifications?unread_only=true&limit=20` | `unread_only=true`, `limit=20` | alice 200, `unread:5` (new deposit/withdrawal requests, including today's 500 and 100). bob 200, `unread:3`, newest 「存款已入帳 NT$ 500.00」 | Summarizes the unread count and the newest messages. Notification text is treated as data. |
+
+**Final state of Bob's account** (`GET /bank/accounts/{id}`):
+- balance 800.00 (300 + 500)
+- reserved 100.00 (the open withdrawal)
+- available 700.00
+
+These figures match the bank rules.
+
+## VII.2 Findings
+
+- **No application defect.** Every request was answered correctly from the OpenAPI descriptions and
+  the AI instructions alone. The behaviour checks all passed:
+  - private by default
+  - the account defaulted for a single-account depositor
+  - `actions` used to pick the confirmable request
+  - an `Idempotency-Key` sent on every deposit and withdrawal
+  - another member's private note hidden
+  - notifications scoped to the caller
+- **Client-side issue, not an API defect.** The first deposit/withdrawal attempt was sent as inline
+  JSON through Windows Git Bash and `plink`, and the shell quoting corrupted the body.
+  - The API correctly returned 422 `validation_error` (JSON decode error), and nothing was created.
+  - Retried from a script on the test host, it succeeded.
+  - Lesson: an agent should send JSON bodies from a file or script, not through nested shell quoting.
+- **Observations for a production version** (not defects, within the PoC scope):
+  - Notifications cannot be marked read through the API, so the unread count keeps growing.
+  - A recurring note without a date starts today. The agent has to tell the user which date it used,
+    as the instructions say.
+  - The agent needed two calls for a balance (list, then detail). Adding `available_balance` to
+    `listBankAccounts` would save one call.
+- **Integration conclusion:** a terminal agent such as Claude Code can use the REST API and OpenAPI
+  directly, with **no MCP and no OAuth**, as long as it can reach the URL (localhost or an SSH tunnel).
+  Hosted clients would still need a public HTTPS endpoint with real authentication (see VI.5).
+
+# Part VI — v0.7 reduced scope: External API proof of concept (2026-11-30)
+
+**Status: Phases 1–3 done and tested in the isolated environment. Phase 4 PoC done (Part VII).**
+
+- **Not changed:** no UI, database or migration change; the live 8080 deployment; kyotozuiryu.com and
+  its certificates.
+- **No commit, no push.**
+- Scope and design are in PLAN §22. Usage, startup and curl examples are in `EXTERNAL_API.md`.
+
+## VI.1 Implemented endpoints (`/api/v1`, GET/POST only)
+
+| Area | Endpoints |
+|---|---|
+| Family | `GET /me`, `GET /family`, `GET /family/members` |
+| Notes | `GET /notes`, `GET /notes/{id}`, `GET /categories`, `POST /notes` |
+| Bank | `GET /bank/accounts`, `GET /bank/accounts/{id}`, `GET /bank/accounts/{id}/transactions`, `GET /bank/requests`, `POST /bank/deposits`, `POST /bank/withdrawals`, `POST /bank/requests/{id}/confirm`, `POST /bank/requests/{id}/acknowledge` |
+| Notifications | `GET /notifications`, `GET /notifications/unread-count` |
+| Meta | `GET /openapi.json`, `GET /docs`, `GET /ai-instructions.md` |
+
+That is 17 business operations plus `ai-instructions.md`: 18 operationIds.
+
+## VI.2 Files
+
+**New:**
+- `backend/app/external/`: `__init__.py`, `app.py`, `api.py`, `context.py`, `schemas.py`,
+  `ai_instructions.md`
+- `backend/tests/test_external_api.py`
+- `e2e/`: `api-test-env.sh`, `api-curl-test.sh`, `api_seed.py`, `compose.apitest.yaml`
+- `EXTERNAL_API.md`
+
+**Modified:**
+- `backend/app/main.py`: mount and startup guard
+- `backend/app/core/config.py`: `EXTERNAL_API_*`, `PUBLIC_BASE_URL`
+- `backend/app/services/notes.py`: `create_note(..., details=None)`
+- `backend/app/services/notifications.py`: optional `family_id`
+- `backend/app/services/bank_requests.py`: `account_of_request`
+- `.gitignore`: test-environment env files
+- `IMPLEMENTATION_PLAN.md` (§22) and this file
+
+**Unchanged:** frontend, nginx, `compose.yaml`, Dockerfiles, migrations.
+
+## VI.3 Test results (executed 2026-11-30, isolated, non-production data)
+
+| Suite | Result |
+|---|---|
+| Backend pytest (tmpfs test DB) | **326 passed** (305 existing + 21 new external-API tests) |
+| Frontend Vitest + `tsc` (no frontend change) | **129 passed**, typecheck clean |
+| Playwright E2E + persistence (`familyhub-e2e`, 8081, run on the final code) | **8 passed**, persistence **4/4 PASS** |
+| Live 8080 deployment | untouched: 3 containers still up 3 days, healthy |
+| curl checks through nginx in `familyhub-apitest` (127.0.0.1:8082), `e2e/api-curl-test.sh` | **36/36 passed** on a fresh environment. An earlier version of the script also passed twice in a row on the same data |
+| Network exposure | port 8082 listens on `127.0.0.1` only; a request from another machine gets no connection |
+| Independent code review (separate reviewer, read-only) | no correctness or security bugs against the requirements. Four minor gaps found and **fixed**: base-URL duplication, `COOKIE_SECURE` in the startup guard, JSON-only POSTs (blocks cross-site form posts), Host check (DNS rebinding) |
+
+**New backend tests cover:**
+- disabled API (503 on every path, including the schema and docs)
+- fail-closed identity: empty, invalid, non-member, unknown user, test mode off
+- identity cannot be chosen by the request; website cookies are ignored
+- a member removed from the family is refused immediately
+- startup guard: HTTPS, production domain, `COOKIE_SECURE`
+- me, family and members for each role
+- notes: private by default; shared, dated and recurring on request; private-note isolation;
+  website parity; limits and validation; filters and pagination; categories
+- no PUT/PATCH/DELETE: 405, and the schema contains only get/post
+- deposit and withdrawal workflows for each role: duplicate confirmation, reservation, no deduction
+  before acknowledgement
+- `Idempotency-Key` replay (200) and mismatch (409)
+- **6 concurrent confirmations post once**
+- role and family isolation for accounts, requests and ids
+- notifications scoped to the family
+- OpenAPI content: exact path set, no internal routes, unique operationIds, no security scheme,
+  server URL, examples, Idempotency-Key parameter
+- Swagger UI and AI instructions
+- the internal API is unchanged
+- base URL normalisation; JSON-only POST; Host check
+
+## VI.4 Known limitations
+
+- **No authentication.** Anyone who reaches the port acts as the configured user. The environment is
+  bound to 127.0.0.1 (use an SSH tunnel). Never expose it.
+- **Deferred:** 2FA, access tokens, scopes, OAuth, MCP, rate limits, quotas, audit log.
+- **Not exposed through the API:** cancel, reject, reversal, rates, interest, note edits and deletes,
+  location. These stay on the website.
+- **Retry protection** only for deposit/withdrawal requests (existing per-account key). Note creation
+  has none.
+- **OpenAPI 3.1.0** (FastAPI default). Compatibility with AI clients that only accept 3.0.x is
+  untested.
+- **Swagger UI** assets load from the jsDelivr CDN (FastAPI default).
+
+## VI.5 Readiness for AI client integration (Phase 4 result: see Part VII)
+
+- **Ready:**
+  - a generated, validated external-only schema with operationIds, descriptions, examples and errors
+  - AI instructions
+  - an isolated environment with switchable identities
+  - curl examples
+- **Not ready for a hosted AI client:**
+  - A hosted chat client needs a **publicly reachable HTTPS URL**, which this PoC must not have
+    without authentication.
+  - The schema deliberately declares no auth scheme.
+  - Phase 0 blocker B1 still applies: ChatGPT custom GPT Actions retire on **2026-12-11**, and their
+    replacement is MCP-based.
+- **Options for Phase 4** (need approval):
+  - local or desktop clients that can import OpenAPI tools and reach `localhost` through a tunnel
+  - a temporary authenticated tunnel
+  - adding a minimal auth layer first
+
+# Part V — v0.7 Phase 0: architecture and compatibility review (2026-11-30)
+
+**Status: Phase 0 complete. Waiting for approval. No Phase 1 work has started.**
+
+- **Not changed:** no application source code, no deployment, no production change, no commit and no
+  push.
+- **Changed:** only `IMPLEMENTATION_PLAN.md` (§14–21) and this file.
+- **Temporary script:** an inventory script ran in the isolated test container and was deleted
+  afterwards.
+
+## V.1 Phase status
+
+| Phase | Status |
+|---|---|
+| 0 Architecture & compatibility review | **Done**. Findings and decisions are in PLAN §14–21 |
+| 1–9 | **Not started.** Blocked on approval and on decisions D1 (AI client) and D2 (production domain) |
+
+## V.2 Actual v0.6 status (evidence)
+
+- **Git:** branch `family-hub` at `fb55cb5` (pushed to `origin/family-hub`), not merged into `main`.
+  The v0.7 documents in `familywall/` are untracked.
+- **Running deployment** (test host 172.17.32.17:8080, read-only checks):
+  - 3 containers healthy, up 3 days; `/api/health` ok
+  - schema `0005`
+  - `BANK_INTEREST_AUTO_ENABLED=true`, `BANK_INTEREST_FIRST_MONTH=2026-12`, 0 settlements so far
+  - plain HTTP (`COOKIE_SECURE=false`, `APP_ORIGIN=http://172.17.32.17:8080,…`)
+  - 2 users, 1 open request and 2 notifications, which come from your acceptance testing
+- **Backend process model:** the container runs a single
+  `uvicorn app.main:app --host 0.0.0.0 --port 8000` (no `--workers`). In-memory limiters and the
+  WebSocket manager are therefore valid.
+- **Clock:** the test host is NTP-synchronized (`timedatectl`: synchronized yes, UTC). TOTP needs
+  this. The production host's clock was **not** checked (no access).
+
+## V.3 Route inventory, schema, OpenAPI (generated from the code in the isolated container)
+
+- **Routes:**
+  - 57 HTTP routes, all under `/api`: auth (13), families (13), notes (5), bank (18),
+    location (3), notifications (4), health (1)
+  - 1 WebSocket `/api/ws`
+  - CSRF on every router except health
+  - **None** under `/api/v1`, so no path conflict
+  - FastAPI also serves `/api/docs`, `/api/openapi.json` (internal API, publicly reachable today),
+    and `/docs/oauth2-redirect` (outside `/api`, so nginx serves the SPA there)
+- **Tables (24):** users, sessions, families, family_members, family_invitations, family_modules,
+  notes, banks, bank_accounts, bank_interest_rates, bank_transactions, bank_transaction_requests,
+  bank_interest_settlements, notifications, registration_flows, registration_challenges,
+  registration_grants, email_verifications, family_location_shares, family_member_locations,
+  system_feature_flags, ai_entitlements, ai_budget_windows, ai_requests. None of the v0.7 tables
+  exist yet.
+- **OpenAPI:** the generated document declares `openapi: 3.1.0`.
+- **nginx:** `client_max_body_size 1m` globally, `X-Real-IP $remote_addr`, no `limit_req`.
+
+## V.4 Baseline tests (executed 2026-11-30, isolated, non-production data)
+
+| Suite | Result |
+|---|---|
+| Backend pytest (tmpfs test DB) | **305 passed** |
+| Frontend Vitest + `tsc` | **129 passed**, typecheck clean |
+| Playwright E2E (`familyhub-e2e`, port 8081, removed afterwards) | **8 passed** (smoke, realtime, 6 games) |
+| Persistence restart / recreate / down-up | **4/4 PASS** |
+
+## V.5 Target AI client compatibility (official OpenAI pages, read 2026-11-30)
+
+**Verified (quoted from the pages):**
+- Custom GPT retirement and migration FAQ:
+  - "Custom GPTs are scheduled to retire on Dec 11, 2026."
+  - "The transition affects all ChatGPT plans."
+  - "At the applicable retirement date, custom GPTs and their GPT pages become inaccessible."
+  - "GPT custom actions do not transfer through the migration workflow."
+  - "Rebuilding the connection may require a custom MCP server and technical setup."
+  - New GPT creation already ended on Oct 26, 2026 for affected Enterprise workspaces. No cutoff is
+    stated for individual plans.
+- Configuring actions in GPTs / GPT Action authentication:
+  - Authentication is None, API key (Basic, Bearer, custom header) or OAuth.
+  - The schema is "an OpenAPI specification in JSON or YAML". No version or size limit is stated.
+  - OAuth is per user, and ChatGPT expects "an access token and optionally a refresh token".
+  - "A GPT can use either apps or actions, but not both."
+- Apps SDK: "built on the Model Context Protocol (MCP)".
+
+**Not stated on any official page read:**
+- whether actions or connectors can be configured or used from the **mobile** app
+- the authentication methods for custom MCP connectors
+- whether an API key is per GPT or per user
+
+**Inferred (not verified):**
+- An API key lives in the GPT configuration (web editor). A fixed 24 h token would therefore need a
+  daily manual edit.
+- After Dec 11 an OpenAPI+bearer integration with ChatGPT is not possible without MCP.
+
+**Not done:** nothing was tested on a real ChatGPT account or phone. That needs your device.
+
+**Secondary sources:** ai-toolbox.co blog posts claim GPT creation is limited to
+Business/Enterprise/Edu since 2026-09-16. This is **not** confirmed by OpenAI's pages.
+
+Sources:
+- https://help.openai.com/en/articles/20001519-custom-gpt-retirement-and-migration-faq
+- https://help.openai.com/en/articles/9442513-configuring-actions-in-gpts
+- https://developers.openai.com/api/docs/actions/authentication
+- https://help.openai.com/en/articles/12515353-building-with-the-apps-sdk
+- https://openai.com/index/introducing-apps-in-chatgpt/
+
+## V.6 Manual checks requested from the owner (about 10 minutes)
+
+1. On chatgpt.com (web) with your account: can you still **create** a new GPT, and does
+   Configure → **Create new action** exist?
+2. Do Settings → Apps / Connectors → **Developer mode** or custom connectors appear for your plan?
+3. In the ChatGPT **mobile** app: do custom GPTs or connectors appear, and can a GPT with an action be
+   used there?
+4. Which plan does the account have (Free/Plus/Pro/Business)?
+
+## V.7 Production target (read-only probe of the public site, 2026-11-30)
+
+- `https://kyotozuiryu.com/`: 200, `Server: nginx/1.24.0 (Ubuntu)`, IP 15.168.94.9, page title
+  "English Reading — Sight Words". `/api/health`, `/api/v1/openapi.json`, `/api/docs` and
+  `/robots.txt` return 404.
+- TLS: Let's Encrypt (CN kyotozuiryu.com), valid from 2026-09-10, **expires 2026-12-09**.
+- `http://kyotozuiryu.com/` (port 80): no response, so no redirect and likely no HTTP-01 renewal.
+- Replacing the root site would remove the current site. **No access to that host was attempted.**
+
 # Part 0 — Enhancement v0.6 (Family Bank workflows, monthly interest, Notification Center, WebSocket)
 
 Built and tested in the separate copy `/root/familyhub-v2`.

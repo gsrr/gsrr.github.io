@@ -359,3 +359,284 @@ both:       pending_banker_confirmation --depositor cancels--> cancelled
 
 Web Push, email/LINE/SMS notifications, native push, real money transfers, external banking APIs, any
 change to Family Location, registration modules or AI.
+
+---
+
+# v0.7 — External AI API, TOTP and access tokens (PHASE 0 REVIEW, awaiting approval)
+
+Sources: `../../Family_Hub_Enhancement_SPEC_v0.7.md`, `../../Family_Hub_Implementation_Roadmap_v0.7.md`,
+`../../CLAUDE_CODE_INSTRUCTIONS_v0.7.md` (all unchanged). This section is the Phase 0 deliverable: no
+application code was changed. Evidence and the baseline are in IMPLEMENTATION_STATUS.md Part V.
+
+## 14. Current architecture (verified 2026-11-30)
+
+- **Containers.** frontend (nginx serving the SPA and proxying `/api/`, plus `location = /api/ws` for
+  the WebSocket), backend (one uvicorn process, `app.main:app`), and db (PostgreSQL 16). Only the
+  frontend publishes a port.
+- **Routes.** 57 HTTP routes, all `/api/...`, plus the WebSocket `/api/ws`. The full inventory is in
+  STATUS V.3. No route uses `/api/v1`, so the v0.7 prefix has **no path conflict**.
+  - nginx sends all of `/api/` to the backend, so `/api/v1/...` needs no new proxy rule beyond the
+    limits in §18.
+  - FastAPI's own docs live at `/api/docs` and `/api/openapi.json`. They describe the **internal**
+    API, are publicly reachable today, and declare OpenAPI 3.1.0.
+- **Authentication.** HttpOnly session cookie `fh_session` (HMAC-hashed token in `sessions`). CSRF
+  double-submit plus an Origin check on every non-GET router (`verify_csrf`). A login rate limiter
+  runs in memory. Tokens are never put in URLs.
+- **Authorization lives in the services, not in the routers.**
+  - `family_svc.require_member` / `require_admin` return 404/403.
+  - Notes: `_guard`, `_load_visible`, `_load_owned` enforce private-note isolation.
+  - Bank: `_require_bank`, `_load_account(write=)` and `bank_requests` enforce role checks, row locks
+    (`SELECT … FOR UPDATE`), the state machine, reservations and idempotency per account.
+  - Every service takes `(db, family_id, user, …)`, so an external router can call the **same
+    functions** with the token's user and family.
+- **Transaction boundary.** One DB transaction per request (`get_db` commits on success).
+  Notifications are inserted in the same transaction, and live events are published after commit.
+- **Reusable as-is for v0.7.**
+  - `notes.list_notes`, `get_note`, `create_note`, `apply_patch`
+  - `family_svc.get_family`, `list_members`
+  - `bank.list_accounts`, `account_detail`, `list_transactions`
+  - `bank_requests.list_requests`, `create_request`, `banker_confirm`, `depositor_confirm`
+  - `notifications.list_for`, `unread_count`
+  - `security.hash_token` / `new_token` (256-bit, HMAC with `SESSION_SECRET`)
+  - the `AppError` / structured error handler
+  - the in-process scheduler pattern (interest) for cleanup jobs
+  - the `system_feature_flags` table (runtime kill switch)
+- **Not present yet.** No TOTP, encryption, QR code or bearer-token code. Python dependencies `pyotp`,
+  `qrcode` and `cryptography` are not installed.
+
+## 15. Blockers found in Phase 0 (decisions required before Phase 1)
+
+**B1. Target AI client: ChatGPT custom GPT Actions are being retired.** Verified on OpenAI's official
+pages on 2026-11-30 (quotes in STATUS V.5):
+- "Custom GPTs are scheduled to retire on Dec 11, 2026." "The transition affects all ChatGPT plans."
+- At retirement "custom GPTs and their GPT pages become inaccessible."
+- "GPT custom actions do not transfer through the migration workflow … Rebuilding the connection
+  may require a custom MCP server."
+
+The replacement ("plugins" with connected apps, Apps SDK) is built on MCP, which v0.7 excludes
+unless approved. Until Dec 11, GPT Actions support **API key (Basic/Bearer/custom header)** or
+**OAuth**. The API key is entered in the GPT editor, which the docs describe only on the web.
+
+Inferred (not verified): with a 24 h token the user would have to edit the GPT on the web every day.
+Mobile configuration and mobile use of custom actions or connectors are **not documented**.
+
+**Not verified on a real device.** I have no access to your phone or ChatGPT account. Only a manual
+test can verify it.
+
+**B2. The production domain currently hosts another site.**
+- `https://kyotozuiryu.com/` returns 200 with the page title "English Reading — Sight Words" (served
+  by nginx/1.24.0 on Ubuntu, 15.168.94.9).
+- `/api/...` returns 404 there.
+- Port 80 does not answer, so there is no HTTP→HTTPS redirect.
+- The Let's Encrypt certificate expires on **2026-12-09**. With port 80 closed, HTTP-01 renewal will
+  fail unless another method is used. This risk exists regardless of v0.7.
+- Replacing the root domain removes that site. Its owner and host access are unknown to me.
+
+## 16. Proposed implementation (applies if B1/B2 are resolved; nothing is final)
+
+**External API as a mounted sub-application.** `app.mount("/api/v1", external_app)`:
+- Its own generated OpenAPI contains **only** external routes, at `/api/v1/openapi.json`.
+- `servers: [{url: PUBLIC_BASE_URL + "/api/v1"}]` with relative paths, so `/api/v1` is not
+  duplicated.
+- `/api/v1/ai-instructions.md` and, optionally, `/api/v1/docs`.
+- No cookies or CSRF: bearer only (`Authorization: Bearer`). Tokens in query strings are rejected.
+  No CORS.
+- Business routes return 503 `external_api_disabled` while `EXTERNAL_API_ENABLED=false` or the kill
+  switch is on.
+
+**Endpoint mapping** (relative to `/api/v1`, scopes per SPEC §2):
+
+| Endpoint | Service reused | Phase 1 change needed |
+|---|---|---|
+| GET `/me` | token + user | — |
+| GET `/family`, `/family/members` | `family_svc.get_family`, `list_members` | — |
+| GET `/notes`, `/notes/{id}` | `notes.list_notes`, `get_note` | pagination wrapper (list is sorted in Python) |
+| GET `/categories` | note category enum + labels | — |
+| POST `/notes` | `notes.create_note` (+ `apply_patch` in the same transaction) | allow optional category/date/recurrence on create (**D3**); private by default |
+| GET `/bank/accounts` | `bank.list_accounts` + `reserved_amount` | — |
+| GET `/bank/transactions?account_id=` | `bank.list_transactions` | default to the caller's single account |
+| GET `/bank/requests?status=` | `bank_requests.list_requests` | pagination |
+| POST `/bank/deposits`, `/bank/withdrawals` | `bank_requests.create_request` (existing per-account idempotency) | — |
+| POST `/bank/requests/{id}/confirm` | `bank_requests.banker_confirm` | resolve the account from the request inside the token's family |
+| POST `/bank/requests/{id}/acknowledge` | `bank_requests.depositor_confirm` | same |
+| GET `/notifications`, `/notifications/unread-count` | `notifications.list_for`, `unread_count` | filter to the token's family (**D4**) |
+
+Not exposed: cancel, reject, reversal, rates, manual interest, account administration, note
+update/delete, location, AI.
+
+**Token management and TOTP** live in **internal** session-authenticated routes
+(`/api/security/...`, with CSRF), which are never part of the external schema:
+- TOTP enrol, verify, recovery codes, reset, disable
+- create token (fresh TOTP), list, revoke
+
+**Request pipeline for `/api/v1` business routes, in order.** Enforced in the backend, independent of
+any AI instructions:
+1. body size
+2. kill switch
+3. bearer lookup by hash
+4. expiry/revocation
+5. active user plus **current** membership/role
+6. scope
+7. rate limits
+8. Idempotency-Key replay or conflict
+9. quota check and business call in **one** DB transaction
+10. audit record
+
+## 17. Proposed database changes (one additive migration `0006`)
+
+| Table | Key columns / constraints |
+|---|---|
+| `user_totp_settings` | user_id PK→users, secret_encrypted (Fernet), enabled_at, last_used_step (replay protection, updated atomically), failed_attempts, locked_until, created/updated |
+| `user_recovery_codes` | id, user_id, code_hash (HMAC), created_at, used_at; regeneration deletes the unused ones |
+| `api_tokens` | id, name, token_hash UNIQUE, user_id, family_id, scopes text[], created_at, expires_at (= created + 24 h, CHECK ≤ 24 h), last_used_at, revoked_at; FK cascade from family membership |
+| `api_usage_quotas` | (subject_type, subject_id, metric, window_start) UNIQUE, count — atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING` |
+| `api_idempotency_keys` | (user_id, family_id, operation, key) UNIQUE, body_hash, status_code, response JSONB, created_at |
+| `api_audit_logs` | request_id, user/family/token ids, operation, resource_id, created_at, source_ip, result, error_code (no bodies, no credentials) |
+
+**New Python dependencies:** `pyotp`, `qrcode` (SVG output, no Pillow), `cryptography` (Fernet).
+
+**New secret:** `TOTP_ENCRYPTION_KEY` (env, never in the DB, backups or Git).
+
+**Config (SPEC §8):**
+- `PUBLIC_BASE_URL` and the `EXTERNAL_API_*` settings.
+- The invariants are hard-coded: 2FA required, no refresh, at most 24 h. The
+  `EXTERNAL_API_REQUIRE_2FA` and `EXTERNAL_API_REFRESH_TOKEN_ENABLED` settings are validated and
+  cannot weaken them.
+
+## 18. Proposed security controls
+
+**nginx `location /api/v1/`:**
+- `limit_req` per client IP (120/min), `limit_conn`
+- `client_max_body_size 16k`, short timeouts
+- `set_real_ip_from` only the configured proxy, so the IP is trusted only from that proxy
+
+**Backend:**
+- per-token, per-user, per-user-write and global per-minute limits: in memory (valid only with a
+  single process, which is the case today)
+- daily and total quotas: durable and atomic in PostgreSQL
+- a token replacement never resets a quota, because quotas are keyed by user and family, not token
+
+**Idempotency:**
+- Notes: the new table.
+- Bank: the existing per-account request keys, namespaced, plus the new table for replaying the
+  response.
+- A duplicate confirmation never books twice (existing locks and unique ledger key).
+
+**Logging:** `Authorization` is never logged. Audit rows carry no bodies.
+
+**TOTP:**
+- RFC 6238, 30 s step, ±1 step window.
+- Replay is blocked by storing the last used step and updating it atomically.
+- QR codes are generated server-side as SVG and shown once. Enrolled secrets are never shown again.
+
+## 19. UI changes (minimal, SPEC §7)
+
+- **Entry point.** One new item, 「安全設定」, in the existing account menu (`AccountMenu`, next to
+  「帳號設定」). It opens a Security Settings dialog in the existing Radix dialog style.
+  - **2FA section:** status, set up (password re-entry, QR, code, recovery codes shown once),
+    regenerate codes, reset/disable (password plus TOTP or recovery code).
+  - **Access tokens section:** create (name, family select, scope checkboxes with
+    `bank:confirm`/`bank:acknowledge` off by default, TOTP code) → shown once with copy button and
+    fixed 24 h expiry; list (name/family/scopes/created/expiry/last used/status); revoke with
+    confirmation.
+- No other screen changes. No chatbox, audit dashboard or rate-limit dashboard.
+
+## 20. Decisions requiring approval (proposals only; none is final)
+
+| # | Decision | Proposal |
+|---|---|---|
+| **D1** | AI client (B1) | You test what your account offers today (see STATUS V.6). Choose: (a) a REST+OpenAPI client that still supports bearer tools; (b) approve an MCP adapter over the same service layer (separate approval, auth TBD); (c) build the REST API without a confirmed client. **Recommended:** decide before Phase 2. Phase 1 is client-independent. |
+| **D2** | Production domain (B2) | Tell me what currently runs on kyotozuiryu.com, whether it may be replaced or moved, and how I may access that host. Fix the certificate renewal (port 80 or a DNS challenge) before Dec 9 regardless. |
+| D3 | Fields allowed on external note creation | title, content, optional category, event_date and recurrence. Always private. `shared` is not allowed. |
+| D4 | Notification scope per token | only the token's family (plus personal notifications without a family) |
+| D5 | TOTP recovery and limits | 10 codes, single use, no expiry, regeneration invalidates old ones. 5 wrong codes → 15 min lock. Enrolment needs password re-entry; reset/disable needs password + TOTP or recovery code; tokens are revoked on reset/disable. |
+| D6 | Rate limits and quotas | the SPEC §6 draft values; external API only (the website UI does not share them); daily boundary Asia/Taipei |
+| D7 | Active tokens per user | 5 |
+| D8 | Retention | idempotency keys 7 days; audit 90 days with a row cap. Daily cleanup in the existing in-process scheduler. |
+| D9 | Public docs | `/api/v1/openapi.json` and `ai-instructions.md` public. `/api/v1/docs` off in production. Disable the internal `/api/docs` and `/api/openapi.json` in production (new setting). |
+| D10 | IP allowlist | none (AI providers' egress IPs are not stable or documented) |
+| D11 | Kill switch | env plus DB runtime flag (CLI). When on: business routes and token issuance return 503, metadata stays public, tokens are not revoked. Re-enabling restores unexpired tokens. |
+| D12 | Extra verification for bank confirmation | none beyond the `bank:confirm`/`bank:acknowledge` scopes (off by default) |
+| D13 | TOTP key loss | users re-enrol (documented); the key is backed up separately from the DB |
+
+## 21. Phase gates and test plan (from the Roadmap; executed only after approval)
+
+| Phase | Gate / tests |
+|---|---|
+| 1 Shared logic | the minimal service additions in §16; all 305 backend, 129 frontend and 8 E2E tests still pass; no data changes |
+| 2 External API | isolated tests for every operation, scope, cross-user/family and private-note isolation, pagination, structured errors, no update/delete routes; disabled by default |
+| 3 OpenAPI/discovery | schema validates (openapi-spec-validator); only external routes; unique operation IDs; examples; server URL = PUBLIC_BASE_URL; import test with the chosen client (D1) |
+| 4 TOTP | test vectors (RFC 6238), invalid/replayed codes rejected, lock after limit, recovery single use, no secret in logs, login unchanged |
+| 5 Tokens | 24 h fixed expiry (no sliding), revocation, fresh TOTP required, membership/role change takes effect immediately, raw token never stored |
+| 6 UI | Vitest + E2E for enrol → create token → copy once → revoke; existing screens unchanged |
+| 7 Abuse prevention | 429 on limits, concurrent quota (threads), token replacement keeps quota, idempotent replay and 409 on changed body, kill switch, website unaffected |
+| 8 Integration | full regression (backend/frontend/E2E, migration + backup/restore) |
+| 9 AI + deployment | real-client test (D1), deployment plan for D2, external API stays disabled until separately approved |
+
+## 22. v0.7 REDUCED SCOPE — proof of concept (approved 2026-11-30, supersedes §15–21 where they conflict)
+
+Phase 0 was accepted. The owner then reduced v0.7 to a proof of concept that validates the RESTful
+API and AI-client feasibility with minimum effort and zero added cost. §14 (architecture) and the
+B1/B2 findings remain valid. §16–21 are **deferred**, except as reused below.
+
+**In scope:**
+- `/api/v1` external REST API: family/members, notes (read + create), bank accounts/transactions,
+  deposit/withdrawal requests, banker confirm, depositor acknowledge, notifications (read)
+- generated external-only OpenAPI, Swagger UI, AI instructions, curl examples
+- functional and regression tests
+- isolated test identity: `EXTERNAL_API_TEST_*`
+
+New notes are private by default; shared only when explicitly requested. No update or delete
+operations.
+
+**Deferred (not implemented, not reserved):** 2FA/TOTP, recovery codes, access tokens and token
+management, expiry, scopes, OAuth, MCP, IP/user/global rate limits, quotas, a new idempotency
+infrastructure, audit log, Security Settings UI, new tables, extra containers, paid services.
+
+**Constraints:**
+- No UI, database or migration changes.
+- The live 8080 deployment, kyotozuiryu.com and its certificates are untouched.
+- No commit or push.
+
+### Design as implemented (Phase 1–2)
+
+- **Sub-application** `backend/app/external/` mounted at `/api/v1` (`app.mount`):
+  - Separate generated OpenAPI 3.1 containing only the external operations, with configurable
+    `servers[0] = PUBLIC_BASE_URL + "/api/v1"`, relative paths and no security scheme (none is
+    implemented).
+  - Swagger UI at `/api/v1/docs`; `ai-instructions.md` served from `ai_instructions.md`.
+  - An HTTP middleware returns 503 `external_api_disabled` for **every** `/api/v1` path while
+    `EXTERNAL_API_ENABLED=false` (the default).
+- **Identity** (`external/context.py`):
+  - Only from `EXTERNAL_API_TEST_USER_ID` / `EXTERNAL_API_TEST_FAMILY_ID`, and only with
+    `EXTERNAL_API_TEST_MODE=true`.
+  - Re-validated on **every** request: valid UUIDs, the user exists and is currently a member;
+    otherwise 503 `external_api_not_configured` (fail closed).
+  - Request headers, query and body never choose the identity. Cookies are ignored.
+  - Startup guard: the backend refuses to start if test mode is on with an HTTPS or production
+    `PUBLIC_BASE_URL`/`APP_ORIGIN`.
+- **Adapters** (`external/api.py`) call the existing services. Shared-logic changes are minimal and
+  backward compatible:
+  1. `notes.create_note(..., details: NotePatch | None)` applies category/date/sharing/recurrence
+     with the existing `apply_patch` rules in the same transaction.
+  2. `notifications.list_for/unread_count(..., family_id=None)` optionally scope to one family plus
+     personal notifications.
+  3. `bank_requests.account_of_request(db, family_id, request_id)` maps a request to its account
+     inside the family (404 otherwise). The confirm and acknowledge calls then go through the
+     unchanged `banker_confirm` / `depositor_confirm` (role checks, row locks, state machine,
+     reservations, unique ledger key).
+- **Idempotency:** the `Idempotency-Key` header is passed to the existing per-account request key
+  (replay 200, mismatch 409). No new idempotency table.
+- **Test environment:** `e2e/api-test-env.sh` (project `familyhub-apitest`, 127.0.0.1:8082, own
+  volume), `e2e/api_seed.py` (seed data through the service layer), `e2e/compose.apitest.yaml`
+  (enables the PoC), `e2e/api-curl-test.sh` (the documented curl examples as 34 checks).
+  `compose.yaml` does not pass the `EXTERNAL_API_*` variables.
+
+### Simplified roadmap
+
+| Phase | Status |
+|---|---|
+| 1 External RESTful API | done |
+| 2 OpenAPI, Swagger, AI instructions, curl examples | done (`EXTERNAL_API.md`) |
+| 3 Functional + regression tests | see STATUS Part VI |
+| 4 AI client integration evaluation | **not started**, waits for approval. B1 still applies: ChatGPT custom GPT Actions retire on 2026-12-11. |

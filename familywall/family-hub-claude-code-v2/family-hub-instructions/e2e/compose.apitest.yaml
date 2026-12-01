@@ -1,0 +1,11 @@
+# Overlay for the ISOLATED external-API test project only (e2e/api-test-env.sh).
+# Enables the unauthenticated proof-of-concept API with a fixed test identity.
+# NEVER use this file for a real deployment: the published port stays on 127.0.0.1.
+services:
+  backend:
+    environment:
+      EXTERNAL_API_ENABLED: "true"
+      EXTERNAL_API_TEST_MODE: "true"
+      EXTERNAL_API_TEST_USER_ID: ${EXTERNAL_API_TEST_USER_ID:-}
+      EXTERNAL_API_TEST_FAMILY_ID: ${EXTERNAL_API_TEST_FAMILY_ID:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8082}

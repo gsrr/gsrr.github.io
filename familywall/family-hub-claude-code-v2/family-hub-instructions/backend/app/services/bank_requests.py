@@ -307,3 +307,19 @@ def has_open_requests(db: Session, account_id: uuid.UUID) -> bool:
     return bool(db.scalar(select(func.count()).select_from(BankTransactionRequest).where(
         BankTransactionRequest.account_id == account_id, BankTransactionRequest.status.in_(OPEN_REQUEST_STATUSES)
     )))
+
+
+def account_of_request(db: Session, family_id: uuid.UUID, request_id: uuid.UUID) -> uuid.UUID:
+    """Account id of a request that belongs to this family's bank (404 otherwise).
+    Authorization is NOT decided here: the transition functions re-check the caller's role."""
+    from app.models import Bank
+
+    acc_id = db.scalar(
+        select(BankTransactionRequest.account_id)
+        .join(BankAccount, BankAccount.id == BankTransactionRequest.account_id)
+        .join(Bank, Bank.id == BankAccount.bank_id)
+        .where(BankTransactionRequest.id == request_id, Bank.family_id == family_id)
+    )
+    if acc_id is None:
+        raise not_found("找不到此申請")
+    return acc_id

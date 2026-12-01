@@ -372,6 +372,12 @@ after changing any game rule; both test suites then check that the Python and Ty
 
 All endpoints are under `/api`. Interactive OpenAPI docs: `/api/docs` (schema `/api/openapi.json`).
 
+**External API v1 (proof of concept, v0.7):** `/api/v1/...` with its own schema
+(`/api/v1/openapi.json`), Swagger UI (`/api/v1/docs`) and AI instructions (`/api/v1/ai-instructions.md`).
+It has **no authentication**, is **off by default** (`EXTERNAL_API_ENABLED=false`, every path returns 503)
+and is meant only for the isolated test environment (`sh e2e/api-test-env.sh up`, 127.0.0.1:8082). See
+`EXTERNAL_API.md`.
+
 * Auth: session cookie `fh_session` (HttpOnly, SameSite=Lax, Secure when `COOKIE_SECURE=true`).
 * CSRF: call `GET /api/auth/csrf` once. Every POST/PATCH/DELETE must send header
   `X-CSRF-Token` equal to the `fh_csrf` cookie, and the `Origin` must be in `APP_ORIGIN`.

@@ -126,7 +126,13 @@ def get_note(db: Session, family_id: uuid.UUID, note_id: uuid.UUID, user: User) 
     return serialize(note, name, user, clock.today())
 
 
-def create_note(db: Session, family_id: uuid.UUID, user: User, data: NoteCreate) -> dict[str, Any]:
+def create_note(
+    db: Session, family_id: uuid.UUID, user: User, data: NoteCreate, details: NotePatch | None = None
+) -> dict[str, Any]:
+    """Create a note with the defaults (general, undated, private, non-periodic).
+
+    `details` (used by the external API) applies the same rules as an inline edit in the SAME
+    transaction, so category/date/sharing/recurrence follow exactly the existing semantics."""
     _guard(db, family_id, user)
     note = Note(
         family_id=family_id,
@@ -139,6 +145,8 @@ def create_note(db: Session, family_id: uuid.UUID, user: User, data: NoteCreate)
         period_enabled=False,
         period_type=None,
     )
+    if details is not None:
+        apply_patch(note, details, clock.today())
     db.add(note)
     db.flush()
     db.refresh(note)

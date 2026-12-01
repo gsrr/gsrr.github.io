@@ -28,6 +28,16 @@ class Settings(BaseSettings):
     login_fail_limit_ip: int = 50
     login_fail_window_seconds: int = 900
 
+    # ---- External API proof of concept (v0.7 reduced scope). OFF by default.
+    # There is NO authentication yet: identity comes only from the TEST_* settings below, which are
+    # accepted only in an isolated, non-HTTPS test environment (see app/external/context.py).
+    external_api_enabled: bool = False
+    external_api_test_mode: bool = False
+    external_api_test_user_id: str = ""
+    external_api_test_family_id: str = ""
+    # Base URL used in the external OpenAPI "servers" entry (no trailing /api/v1).
+    public_base_url: str = "http://localhost:8080"
+
     # ---- Family Bank automatic monthly interest (v0.6). OFF until explicitly activated.
     bank_interest_auto_enabled: bool = False
     # First month settled automatically, "YYYY-MM" (approved: the first full month after activation).

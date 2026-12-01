@@ -16,3 +16,6 @@ compose.override.yaml
 registration.local.yaml
 compose.override.yaml.disabled-*
 backups/
+e2e/.env.apitest
+e2e/.apitest-ids.env
+e2e/.apitest-identity.env

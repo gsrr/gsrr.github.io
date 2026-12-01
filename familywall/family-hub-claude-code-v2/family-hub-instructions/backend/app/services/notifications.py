@@ -115,12 +115,25 @@ def _visible(user: User):  # noqa: ANN202
     )
 
 
-def unread_count(db: Session, user: User) -> int:
-    return db.scalar(select(func.count()).select_from(Notification).where(_visible(user), Notification.read_at.is_(None))) or 0
+def _scope(user: User, family_id: uuid.UUID | None):  # noqa: ANN202
+    """Visible notifications; with `family_id`, only that family's plus personal (family-less) ones."""
+    cond = _visible(user)
+    if family_id is not None:
+        cond = cond & or_(Notification.family_id.is_(None), Notification.family_id == family_id)
+    return cond
 
 
-def list_for(db: Session, user: User, limit: int = 30, unread_only: bool = False, before: uuid.UUID | None = None) -> dict[str, Any]:
-    stmt = select(Notification).where(_visible(user))
+def unread_count(db: Session, user: User, family_id: uuid.UUID | None = None) -> int:
+    return db.scalar(
+        select(func.count()).select_from(Notification).where(_scope(user, family_id), Notification.read_at.is_(None))
+    ) or 0
+
+
+def list_for(
+    db: Session, user: User, limit: int = 30, unread_only: bool = False, before: uuid.UUID | None = None,
+    family_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    stmt = select(Notification).where(_scope(user, family_id))
     if unread_only:
         stmt = stmt.where(Notification.read_at.is_(None))
     if before is not None:
@@ -131,7 +144,7 @@ def list_for(db: Session, user: User, limit: int = 30, unread_only: bool = False
                 | ((Notification.created_at == pivot.created_at) & (Notification.id < pivot.id))
             )
     rows = list(db.scalars(stmt.order_by(Notification.created_at.desc(), Notification.id.desc()).limit(limit + 1)))
-    return {"items": [serialize(n) for n in rows[:limit]], "has_more": len(rows) > limit, "unread": unread_count(db, user)}
+    return {"items": [serialize(n) for n in rows[:limit]], "has_more": len(rows) > limit, "unread": unread_count(db, user, family_id)}
 
 
 def mark_read(db: Session, user: User, notification_id: uuid.UUID) -> dict[str, Any]:
