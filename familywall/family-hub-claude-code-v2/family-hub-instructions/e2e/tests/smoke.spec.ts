@@ -59,6 +59,13 @@ async function apiFromPage(page: Page, method: string, path: string, body?: unkn
   )
 }
 
+test('page Referrer-Policy lets map tile servers see the origin', async ({ request }) => {
+  // OpenStreetMap blocks tile requests without a Referer ("Access blocked" tiles), and
+  // 'same-origin' / 'no-referrer' send none cross-origin. Only the origin is sent, never the path.
+  const res = await request.get(`${BASE_URL}/`)
+  expect(res.headers()['referrer-policy']).toBe('strict-origin-when-cross-origin')
+})
+
 test('two-user family, notes and bank flow', async ({ browser, request }) => {
   // ---------------------------------------------------------------- unauthenticated
   expect((await request.get('/api/families')).status()).toBe(401)
