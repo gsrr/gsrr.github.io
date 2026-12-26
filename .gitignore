@@ -1,0 +1,7 @@
+/youtube/myproject.tar
+__pycache__/
+*.pyc
+venv/
+*.tar
+*.ytdl
+/youtube/myproject/downloads/

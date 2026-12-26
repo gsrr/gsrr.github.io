@@ -1,0 +1,1633 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music Player</title>
+<style>
+:root {
+  color-scheme: dark;
+  /* surfaces: page -> section -> raised -> hover */
+  --bg: #0f1420;
+  --surface-1: #161d2b;
+  --surface-2: #1e2738;
+  --surface-hover: #253046;
+  --border: rgba(255, 255, 255, .07);
+  --border-strong: rgba(255, 255, 255, .13);
+  --text: #e6eaf2;
+  --text-muted: #8e98ab;
+  /* one accent (calm blue) */
+  --accent: #5b8def;
+  --accent-strong: #3a6fd8;
+  --accent-text: #8fb4ff;
+  --accent-soft: rgba(91, 141, 239, .16);
+  --warning: #f2c14e;
+  --warning-soft: rgba(242, 193, 78, .14);
+  --danger: #f28b82;
+  --danger-soft: rgba(242, 139, 130, .14);
+  --log-bg: #0a0d14;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --space-section: 24px;
+  --space-inner: 12px;
+  --ease: 150ms ease;
+}
+* { box-sizing: border-box; }
+/* display rules below (flex/block) must not override the hidden attribute */
+[hidden] { display: none !important; }
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body { overflow-x: hidden; }
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 16px 56px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.muted { color: var(--text-muted); }
+.section { margin-top: var(--space-section); }
+
+/* Header */
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+header h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+.conn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-1);
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: right;
+}
+.conn::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.conn.ok::before { background: #3ccf8e; }
+.conn.bad { color: var(--danger); background: var(--danger-soft); }
+.conn.bad::before { background: var(--danger); }
+
+/* Now Playing: the strongest area on the page */
+.card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+.now {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(91, 141, 239, .24), transparent 55%),
+    linear-gradient(135deg, #1c2539 0%, var(--surface-1) 70%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .35);
+}
+.thumb {
+  flex: none;
+  display: block;
+  width: 64px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+.thumb.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 18px;
+}
+.now .thumb {
+  width: 208px;
+  border-radius: var(--radius-sm);
+  font-size: 36px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .4);
+}
+.now .thumb.placeholder {
+  background: linear-gradient(135deg, var(--surface-hover), var(--surface-2));
+  color: var(--accent-text);
+}
+.now-info { flex: 1; min-width: 0; }
+.eyebrow {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  color: var(--accent-text);
+}
+.now-title {
+  margin: 0 0 12px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.now-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+.pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.pill.playing { background: var(--accent-soft); color: var(--accent-text); }
+.pill.downloading { background: var(--warning-soft); color: var(--warning); }
+.pill.error { background: var(--danger-soft); color: var(--danger); }
+.now-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.now-error.old { color: var(--text-muted); }
+
+/* Buttons */
+button {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease), opacity var(--ease);
+}
+button:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+button:disabled { opacity: .4; cursor: default; }
+button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button.primary {
+  background: var(--accent-strong);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) { background: #4a7de3; border-color: transparent; }
+button.primary.active,
+button.primary.active:disabled {
+  background: var(--accent-soft);
+  border-color: rgba(91, 141, 239, .5);
+  color: var(--accent-text);
+  opacity: 1;
+}
+button.danger { color: var(--danger); }
+
+/* Sticky control bar */
+.controls {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px -16px 0;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(15, 20, 32, .88);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+#stopBtn:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: rgba(242, 139, 130, .35);
+  color: var(--danger);
+}
+
+/* Inputs */
+input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  transition: border-color var(--ease), box-shadow var(--ease), background-color var(--ease);
+}
+input::placeholder { color: var(--text-muted); }
+input:focus { outline: none; }
+input:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.url-form { display: flex; gap: 8px; margin-top: 16px; }
+.url-form input { flex: 1; }
+.list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+.list-head input { flex: 1 1 160px; background: transparent; }
+button.jump {
+  flex: none;
+  padding: 0 12px;
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--accent-text);
+  font-size: 13px;
+}
+.list-head input:focus-visible { background: var(--surface-1); }
+.count { flex: none; font-size: 13px; }
+
+/* Section titles */
+.sub {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: var(--text-muted);
+}
+
+/* Playlist chips */
+.pl-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 0 14px;
+  background: var(--surface-1);
+  border-color: var(--border);
+  font-size: 14px;
+}
+.chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip-count { flex: none; font-size: 12px; color: var(--text-muted); }
+/* selected (browsing) = tinted fill; playing = ▶ marker. Both can apply. */
+.chip[aria-pressed="true"],
+.chip[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: rgba(91, 141, 239, .55);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.chip[aria-pressed="true"] .chip-count { color: var(--accent-text); opacity: .8; }
+.chip.is-playing .chip-name::before { content: "▶ "; color: var(--accent); }
+.chip-add {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+/* Playlist form */
+.pl-form {
+  margin-top: var(--space-inner);
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+}
+.pl-form label {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pl-form-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.pl-form-row input { flex: 1 1 200px; background: var(--bg); }
+
+/* View header (secondary management actions) */
+.view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: var(--space-inner);
+}
+.view-title {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.view-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.view-actions button:not(.primary) {
+  padding: 0 14px;
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.view-actions button:not(.primary):hover:not(:disabled) { background: var(--surface-1); color: var(--text); }
+.view-actions button.danger { color: var(--danger); }
+.view-actions button.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+
+/* Song list: compact rows with separators, not cards */
+/* the list scrolls on its own so long libraries don't stretch the page */
+.songs {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 55vh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-hover) transparent;
+}
+.songs:empty { display: none; }
+.songs::-webkit-scrollbar { width: 8px; }
+.songs::-webkit-scrollbar-thumb { background: var(--surface-hover); border-radius: 8px; }
+.song {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 -1px 0 var(--border);
+  transition: background-color var(--ease);
+}
+.song:hover { background: var(--surface-1); }
+.song-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: 15px;
+  text-align: left;
+}
+.song-main:hover:not(:disabled) { background: none; border-color: transparent; }
+.song-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.badge { flex: none; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+/* current row: tint + accent strip + badge text (not color alone) */
+.song.current {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.song.current .song-title { color: var(--accent-text); font-weight: 600; }
+.song.current[data-state="playing"] .badge { color: var(--accent-text); }
+.song.current[data-state="downloading"] { background: var(--warning-soft); box-shadow: inset 3px 0 0 var(--warning); }
+.song.current[data-state="downloading"] .badge { color: var(--warning); }
+.song.current[data-state="error"] { background: var(--danger-soft); box-shadow: inset 3px 0 0 var(--danger); }
+.song.current[data-state="error"] .badge,
+.song.current[data-state="error"] .song-title { color: var(--danger); }
+.song-more {
+  flex: none;
+  width: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  font-size: 20px;
+  line-height: 1;
+}
+.song-more:hover:not(:disabled), .song-more[aria-expanded="true"] { color: var(--text); background: var(--surface-hover); }
+.list-msg {
+  padding: 20px 8px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.list-msg.error { color: var(--danger); }
+.list-msg button { margin-left: 8px; min-height: 36px; }
+
+/* Log: diagnostic, the one near-black area */
+#logBox { margin-top: var(--space-inner); }
+.log summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.log summary:hover { color: var(--text); }
+#terminal {
+  margin: 0 0 4px;
+  max-height: 300px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--log-bg);
+  color: #9ad4a4;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Audio output settings */
+.audio summary { gap: 4px; }
+.audio-summary {
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.audio-panel {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 4px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+.audio-label { font-size: 13px; color: var(--text-muted); }
+select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+select:focus { outline: none; }
+select:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.audio-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.audio-msg { margin: 0; font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+.audio-msg:empty { display: none; }
+.audio-msg.ok { color: #3ccf8e; }
+.audio-msg.err { color: var(--danger); }
+
+/* Row menu */
+.menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 200px;
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+}
+.menu-label, .menu-note { padding: 8px 12px 4px; font-size: 12px; color: var(--text-muted); }
+.menu-note { font-size: 13px; }
+.menu-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-item:hover:not(:disabled) { background: var(--surface-hover); }
+.menu-item.danger { color: var(--danger); }
+.menu-item.danger:hover:not(:disabled) { background: var(--danger-soft); }
+.menu-sep { height: 1px; margin: 6px 0; background: var(--border-strong); }
+
+/* Toast */
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 10;
+  max-width: calc(100% - 32px);
+  padding: 10px 16px;
+  transform: translateX(-50%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+  font-size: 14px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s;
+  overflow-wrap: anywhere;
+}
+#toast.show { opacity: 1; }
+#toast.error { border-color: rgba(242, 139, 130, .5); color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; }
+}
+
+@media (max-width: 480px) {
+  :root { --space-section: 20px; }
+  .app { padding: 14px 12px 48px; }
+  header h1 { font-size: 20px; }
+  .card { padding: 14px; }
+  .now { gap: 14px; }
+  .now .thumb { width: 120px; font-size: 26px; }
+  .now-title { font-size: 17px; margin-bottom: 8px; }
+  .controls { margin: 4px -12px 0; padding: 10px 12px; }
+  .controls button { flex: 1 1 0; padding: 0 8px; }
+  .url-form { flex-direction: column; }
+  .thumb { width: 56px; }
+  .songs { max-height: 60vh; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>🎵 Music Player</h1>
+    <span id="conn" class="conn">連線中…</span>
+  </header>
+
+  <section class="card now" aria-label="正在播放">
+    <img id="nowThumb" class="thumb" alt="" hidden>
+    <span id="nowThumbPh" class="thumb placeholder" aria-hidden="true">♪</span>
+    <div class="now-info">
+      <div class="eyebrow">正在播放</div>
+      <p id="nowTitle" class="now-title">載入中…</p>
+      <div class="now-meta" aria-live="polite">
+        <span id="nowPill" class="pill" hidden></span>
+        <span id="nowQueue"></span>
+      </div>
+      <p id="nowError" class="now-error" hidden></p>
+    </div>
+  </section>
+
+  <details id="logBox" class="section log">
+    <summary>顯示 Log</summary>
+    <pre id="terminal"></pre>
+  </details>
+
+  <details id="audioBox" class="log audio">
+    <summary>音效輸出：<span id="audioSummary" class="audio-summary">載入中…</span></summary>
+    <div class="audio-panel">
+      <label for="audioSel" class="audio-label">輸出裝置</label>
+      <select id="audioSel"></select>
+      <label class="check"><input id="audioNow" type="checkbox"> 立即套用到目前這首（會從頭播放）</label>
+      <div class="audio-actions">
+        <button id="audioApply" type="button" class="primary">套用</button>
+        <button id="audioTest" type="button">測試</button>
+      </div>
+      <p id="audioMsg" class="audio-msg" aria-live="polite"></p>
+    </div>
+  </details>
+
+  <div class="controls" role="group" aria-label="播放控制">
+    <button id="playAllBtn" type="button" class="primary" disabled>全部播放</button>
+    <button id="nextBtn" type="button" disabled>下一首</button>
+    <button id="stopBtn" type="button" disabled>停止</button>
+  </div>
+
+  <form id="urlForm" class="url-form">
+    <label for="yurl" class="sr-only">YouTube 網址</label>
+    <input id="yurl" type="text" inputmode="url" autocomplete="off" placeholder="貼上 YouTube 網址">
+    <button id="urlBtn" type="submit">播放</button>
+  </form>
+
+  <section class="section" aria-labelledby="plHeading">
+    <h2 id="plHeading" class="sub">播放清單</h2>
+    <div id="plNav" class="pl-nav"></div>
+    <form id="plForm" class="pl-form" hidden>
+      <label id="plFormLabel" for="plName">新增播放清單</label>
+      <div class="pl-form-row">
+        <input id="plName" type="text" maxlength="100" autocomplete="off" placeholder="播放清單名稱">
+        <button id="plSubmit" type="submit" class="primary">建立</button>
+        <button id="plCancel" type="button">取消</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="section" aria-labelledby="viewTitle">
+    <div class="view-head">
+      <h2 id="viewTitle" class="view-title">全部歌曲</h2>
+      <div class="view-actions">
+        <button id="playViewBtn" type="button" class="primary" hidden>播放此清單</button>
+        <button id="renameViewBtn" type="button" hidden>重新命名</button>
+        <button id="deleteViewBtn" type="button" class="danger" hidden>刪除清單</button>
+      </div>
+    </div>
+    <div class="list-head">
+      <input id="search" type="search" placeholder="搜尋歌名" aria-label="搜尋歌名" autocomplete="off">
+      <span id="count" class="count muted"></span>
+      <button id="jumpBtn" type="button" class="jump" disabled title="捲動到正在播放的歌曲">跳到播放中</button>
+    </div>
+    <div id="listMsg" class="list-msg">載入中…</div>
+    <ul id="songList" class="songs"></ul>
+  </section>
+</div>
+<div id="rowMenu" class="menu" role="menu" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+// 播放狀態與換歌（全部歌曲 / 播放清單）都由後端 player.py 負責；
+// 這個頁面只送出使用者按下的指令並顯示 /api/status。
+// 所有輪詢都只更新畫面，輪詢停止（頁面在背景、關閉）不影響播放。
+// 「全部歌曲」是 downloads.json 的虛擬檢視，不是儲存的播放清單。
+const STATUS_POLL_MS = 1500;
+const LIST_REFRESH_MS = 60000;
+const REQUEST_TIMEOUT_MS = 8000;
+const VID_RE = /^[A-Za-z0-9_-]{11}$/;
+const LIBRARY_LABEL = "全部歌曲";
+const VIEW_KEY = "musicPlayer.view";   // 只記住瀏覽中的清單（畫面狀態）
+
+const STATUS_TEXT = {
+  playing: "播放中",
+  downloading: "下載中…",
+  stopped: "已停止",
+  error: "錯誤",
+};
+const ROW_BADGE = {
+  playing: "▶ 播放中",
+  downloading: "⬇ 下載中",
+  error: "⚠ 錯誤",
+};
+
+let lastStatus = null;        // 最近一次成功的 /api/status
+let statusInFlight = false;
+let outputInFlight = false;
+let viewLoading = false;
+let navLoading = false;
+let view = { type: "library" };   // 瀏覽中的清單；與正在播放的佇列無關
+let viewName = LIBRARY_LABEL;
+let songs = [];               // 目前檢視的歌曲，保持後端順序
+let playlists = [];           // [{id, name, song_count}]
+let libraryCount = null;
+const rows = new Map();       // vid -> { li, badge }
+let missingReloadVid = null;
+let plFormMode = null;        // { mode: "create" } | { mode: "rename", id }
+let menuTrigger = null;
+const busy = { playAll: false, next: false, stop: false, play: false, del: false, pl: false, audio: false, audioTest: false };
+let audioTesting = false;
+
+const $ = (id) => document.getElementById(id);
+
+async function fetchJson(url, options) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { cache: "no-store", ...options, signal: ctrl.signal });
+    const data = await res.json().catch(() => null);
+    return { res, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function storageGet(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function storageSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* 無法記住也沒關係 */ }
+}
+
+/* =======================
+ * Toast
+ * ======================= */
+let toastTimer = null;
+function toast(text, isError) {
+  const el = $("toast");
+  el.textContent = text;
+  el.classList.toggle("error", !!isError);
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), isError ? 5000 : 2500);
+}
+
+/* =======================
+ * Thumbnails
+ * ======================= */
+function thumbUrl(vid) {
+  return VID_RE.test(vid || "") ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : null;
+}
+
+function placeholderThumb() {
+  const ph = document.createElement("span");
+  ph.className = "thumb placeholder";
+  ph.setAttribute("aria-hidden", "true");
+  ph.textContent = "♪";
+  return ph;
+}
+
+function makeThumb(vid, alt) {
+  const src = thumbUrl(vid);
+  if (!src) return placeholderThumb();
+  const img = document.createElement("img");
+  img.className = "thumb";
+  img.alt = alt;
+  img.loading = "lazy";
+  img.addEventListener("error", () => img.replaceWith(placeholderThumb()), { once: true });
+  img.src = src;
+  return img;
+}
+
+function setNowThumb(vid, title) {
+  const img = $("nowThumb");
+  const ph = $("nowThumbPh");
+  const src = thumbUrl(vid);
+  if (!src) {
+    img.hidden = true;
+    img.removeAttribute("src");
+    img.dataset.vid = "";
+    ph.hidden = false;
+    return;
+  }
+  img.alt = `${title} 縮圖`;
+  if (img.dataset.vid !== vid) {
+    img.dataset.vid = vid;
+    img.hidden = true;
+    ph.hidden = false;
+    img.onload = () => { img.hidden = false; ph.hidden = true; };
+    img.onerror = () => { img.hidden = true; ph.hidden = false; };
+    img.src = src;
+  }
+}
+
+/* =======================
+ * Status（只供顯示）
+ * ======================= */
+function setConn(ok, text) {
+  const el = $("conn");
+  el.classList.toggle("ok", ok);
+  el.classList.toggle("bad", !ok);
+  el.textContent = text;
+}
+
+async function pollStatus() {
+  if (statusInFlight) return;
+  statusInFlight = true;
+  try {
+    const { res, data } = await fetchJson("/api/status");
+    if (!res.ok || !data || data.ok === false) {
+      const reason = (data && data.error) || `HTTP ${res.status}`;
+      setConn(false, `後端無法使用（${reason}）`);
+      if (!lastStatus) $("nowTitle").textContent = "後端無法使用";
+      return;
+    }
+    const prev = lastStatus;
+    lastStatus = data;
+    setConn(true, "已連線");
+    renderStatus(data);
+    maybeReload(prev, data);
+  } catch (e) {
+    setConn(false, "後端無法連線");
+    if (!lastStatus) $("nowTitle").textContent = "後端無法連線";
+  } finally {
+    statusInFlight = false;
+  }
+}
+
+function isPlayingQueue(st, source, id) {
+  return !!st && st.mode === "play_all" && st.queue_source === source
+    && (source !== "playlist" || st.queue_id === id);
+}
+
+function renderStatus(st) {
+  const cur = st.current;
+  const playAll = st.mode === "play_all";
+  const title = cur ? (cur.title || cur.vid) : "沒有播放";
+
+  $("nowTitle").textContent = title;
+  $("nowTitle").title = title;
+  setNowThumb(cur ? cur.vid : null, title);
+
+  const pill = $("nowPill");
+  pill.hidden = !(cur || st.status !== "stopped");
+  pill.className = "pill " + st.status;
+  pill.textContent = STATUS_TEXT[st.status] || st.status;
+
+  // 來源名稱來自後端的佇列快照（queue_name），不看目前瀏覽的清單
+  let queue = "";
+  if (playAll && st.index >= 0 && st.queue_length) {
+    queue = `${st.queue_name || LIBRARY_LABEL} · 第 ${st.index + 1} 首，共 ${st.queue_length} 首`;
+  } else if (cur && st.queue_source === "single") {
+    queue = "單曲播放";
+  }
+  $("nowQueue").textContent = queue;
+
+  const err = $("nowError");
+  err.hidden = !st.error;
+  if (st.error) {
+    // status=error：目前這首失敗；否則是佇列中較早的失敗（已自動跳過）
+    const isCurrent = st.status === "error";
+    err.classList.toggle("old", !isCurrent);
+    err.textContent = (isCurrent ? "" : "先前的錯誤：") + st.error;
+    err.title = st.error;
+  }
+
+  refreshButtons();
+  highlightCurrent();
+  markPlayingChip();
+}
+
+function refreshButtons() {
+  const st = lastStatus;
+  const libraryPlaying = isPlayingQueue(st, "library");
+  const playAllBtn = $("playAllBtn");
+  playAllBtn.textContent = libraryPlaying ? "全部播放中" : "全部播放";
+  playAllBtn.classList.toggle("active", libraryPlaying);
+  playAllBtn.setAttribute("aria-pressed", libraryPlaying ? "true" : "false");
+  playAllBtn.disabled = !st || libraryPlaying || busy.playAll;
+
+  // 下載中也允許 Next / Stop（後端保證不會被下載卡住）
+  $("nextBtn").disabled = !st || st.mode !== "play_all" || busy.next;
+  const nothingToStop = !st || (st.mode === "idle" && st.status === "stopped");
+  $("stopBtn").disabled = nothingToStop || busy.stop;
+  $("urlBtn").disabled = busy.play;
+
+  const playViewBtn = $("playViewBtn");
+  if (view.type === "playlist") {
+    const thisPlaying = isPlayingQueue(st, "playlist", view.id);
+    playViewBtn.textContent = thisPlaying ? "此清單播放中" : "播放此清單";
+    playViewBtn.classList.toggle("active", thisPlaying);
+    playViewBtn.disabled = !st || thisPlaying || busy.playAll || songs.length === 0;
+    playViewBtn.title = songs.length === 0 ? "這個播放清單是空的" : "";
+  }
+  $("renameViewBtn").disabled = busy.pl;
+  $("deleteViewBtn").disabled = busy.pl;
+  $("audioApply").disabled = busy.audio;
+  $("audioTest").disabled = busy.audioTest || audioTesting;
+}
+
+function highlightCurrent() {
+  const st = lastStatus;
+  const vid = st && st.current ? st.current.vid : null;
+  for (const [key, row] of rows) {
+    const isCur = key === vid;
+    row.li.classList.toggle("current", isCur);
+    row.li.dataset.state = isCur ? st.status : "";
+    row.badge.textContent = isCur ? (ROW_BADGE[st.status] || "") : "";
+    if (isCur) row.li.setAttribute("aria-current", "true");
+    else row.li.removeAttribute("aria-current");
+  }
+  updateJumpBtn();
+}
+
+// 「跳到播放中」只在目前播放的歌出現在畫面上的清單（且沒被搜尋篩掉）時可用
+function currentRow() {
+  const st = lastStatus;
+  const row = st && st.current ? rows.get(st.current.vid) : null;
+  return row && !row.li.hidden ? row : null;
+}
+
+function updateJumpBtn() {
+  $("jumpBtn").disabled = !currentRow();
+}
+
+// 只捲動歌曲清單本身（不移動整頁、不會開始播放）
+function jumpToCurrent() {
+  const row = currentRow();
+  if (!row) return;
+  const list = $("songList");
+  const offset = row.li.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const top = list.scrollTop + offset - (list.clientHeight - row.li.offsetHeight) / 2;
+  list.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+
+// downloads.json 只在下載完成（或刪除）時改變，不必每次輪詢都重抓清單
+function maybeReload(prev, st) {
+  const finishedDownload = prev && prev.status === "downloading" && st.status !== "downloading";
+  const cur = st.current;
+  const missing = view.type === "library" && cur && st.status === "playing"
+    && !rows.has(cur.vid) && missingReloadVid !== cur.vid;
+  if (missing) missingReloadVid = cur.vid;
+  if (finishedDownload || missing) {
+    loadView();
+    loadNav();
+  }
+}
+
+/* =======================
+ * Log（只供顯示）
+ * ======================= */
+async function pollOutput() {
+  if (outputInFlight || !$("logBox").open) return;
+  outputInFlight = true;
+  try {
+    const { res, data } = await fetchJson("/api/read_output");
+    if (!res.ok || !data) return;
+    const terminal = $("terminal");
+    const atBottom = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 24;
+    terminal.textContent = data.content || "";
+    if (atBottom) terminal.scrollTop = terminal.scrollHeight;
+  } catch (e) {
+    // 下次輪詢再試
+  } finally {
+    outputInFlight = false;
+  }
+}
+
+/* =======================
+ * Audio output（裝置清單與選擇都在後端 settings.json）
+ * ======================= */
+async function loadAudio(resetSelection) {
+  try {
+    const { res, data } = await fetchJson("/api/audio");
+    if (!res.ok || !data || data.ok === false) {
+      $("audioSummary").textContent = "無法讀取";
+      return null;
+    }
+    const sel = $("audioSel");
+    const keep = resetSelection ? data.current : (sel.value || data.current);
+    const options = data.devices.map((d) => {
+      const o = document.createElement("option");
+      o.value = d.id;
+      o.textContent = d.label;
+      return o;
+    });
+    sel.replaceChildren(...options);
+    sel.value = data.devices.some((d) => d.id === keep) ? keep : data.current;
+    const cur = data.devices.find((d) => d.id === data.current);
+    $("audioSummary").textContent = cur ? cur.label : data.current;
+    $("audioSummary").title = data.current;
+    return data;
+  } catch (e) {
+    $("audioSummary").textContent = "無法讀取";
+    return null;
+  }
+}
+
+function setAudioMsg(text, kind) {
+  const msg = $("audioMsg");
+  msg.textContent = text;
+  msg.className = "audio-msg" + (kind ? " " + kind : "");
+}
+
+async function applyAudio() {
+  const device = $("audioSel").value;
+  if (!device) return;
+  const apply = $("audioNow").checked ? "now" : "next";
+  const data = await command("/api/audio", { device, apply }, { busyKey: "audio", pending: "套用中…" });
+  if (!data) return;
+  const playing = lastStatus && lastStatus.status === "playing";
+  const text = data.restarted ? "已切換，目前這首從頭播放"
+    : playing ? "已設定，下一首開始使用" : "已設定音效輸出";
+  toast(text);
+  setAudioMsg(text, "");
+  $("audioNow").checked = false;
+  loadAudio(true);
+}
+
+// 測試只能確認裝置打得開；有沒有聲音要靠耳朵
+async function testAudio() {
+  const device = $("audioSel").value;
+  if (!device || audioTesting) return;
+  setAudioMsg("測試中…（播放約 1 秒提示音）", "");   // 先清掉上一次的結果
+  const data = await command("/api/audio/test", { device }, { busyKey: "audioTest", pending: "測試中…" });
+  if (!data) {
+    setAudioMsg("", "");
+    return;
+  }
+  audioTesting = true;
+  refreshButtons();
+  try {
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 400));
+      const { res, data: a } = await fetchJson("/api/audio").catch(() => ({ res: { ok: false } }));
+      if (!res.ok || !a || !a.test || a.test.device !== device || a.test.status === "running") continue;
+      if (a.test.status === "ok") setAudioMsg("✓ 裝置可以開啟。有聽到提示音就代表設定正確。", "ok");
+      else setAudioMsg(`✗ 無法開啟：${a.test.error || "未知錯誤"}`, "err");
+      return;
+    }
+    setAudioMsg("✗ 測試逾時", "err");
+  } finally {
+    audioTesting = false;
+    refreshButtons();
+  }
+}
+
+/* =======================
+ * Playlist navigation
+ * ======================= */
+async function loadNav() {
+  if (navLoading) return;
+  navLoading = true;
+  try {
+    const [pl, lib] = await Promise.all([fetchJson("/api/playlists"), fetchJson("/api/list")]);
+    if (pl.res.ok && Array.isArray(pl.data)) {
+      playlists = pl.data;
+    } else {
+      toast(`播放清單載入失敗：${(pl.data && pl.data.error) || "HTTP " + pl.res.status}`, true);
+    }
+    if (lib.res.ok && Array.isArray(lib.data)) libraryCount = lib.data.length;
+    renderNav();
+  } catch (e) {
+    toast("播放清單載入失敗：無法連線", true);
+  } finally {
+    navLoading = false;
+  }
+}
+
+function makeChip(key, name, count, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "chip";
+  btn.dataset.key = key;
+  const n = document.createElement("span");
+  n.className = "chip-name";
+  n.textContent = name;
+  btn.appendChild(n);
+  if (count !== null && count !== undefined) {
+    const c = document.createElement("span");
+    c.className = "chip-count";
+    c.textContent = String(count);
+    btn.appendChild(c);
+  }
+  btn.title = name;
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function viewKey(v) {
+  return v.type === "library" ? "library" : "playlist:" + v.id;
+}
+
+function renderNav() {
+  const nav = $("plNav");
+  const chips = [makeChip("library", LIBRARY_LABEL, libraryCount, () => selectView({ type: "library" }))];
+  for (const pl of playlists) {
+    chips.push(makeChip("playlist:" + pl.id, pl.name, pl.song_count,
+      () => selectView({ type: "playlist", id: pl.id })));
+  }
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "chip chip-add";
+  add.textContent = "＋ 新增播放清單";
+  add.addEventListener("click", () => openPlForm({ mode: "create" }));
+  chips.push(add);
+  nav.replaceChildren(...chips);
+
+  // 瀏覽中的清單已被刪除 -> 回到全部歌曲
+  if (view.type === "playlist" && !playlists.some((p) => p.id === view.id)) {
+    selectView({ type: "library" });
+    return;
+  }
+  markSelectedChip();
+  markPlayingChip();
+}
+
+function markSelectedChip() {
+  const key = viewKey(view);
+  for (const chip of $("plNav").querySelectorAll(".chip[data-key]")) {
+    chip.setAttribute("aria-pressed", chip.dataset.key === key ? "true" : "false");
+  }
+}
+
+function markPlayingChip() {
+  const st = lastStatus;
+  let key = null;
+  if (st && st.mode === "play_all") {
+    key = st.queue_source === "library" ? "library"
+      : st.queue_source === "playlist" ? "playlist:" + st.queue_id : null;
+  }
+  for (const chip of $("plNav").querySelectorAll(".chip[data-key]")) {
+    chip.classList.toggle("is-playing", chip.dataset.key === key);
+  }
+}
+
+// 只切換瀏覽的清單，不會開始播放
+function selectView(v) {
+  closeMenu();
+  view = v;
+  storageSet(VIEW_KEY, viewKey(v));
+  $("search").value = "";
+  songs = [];
+  rows.clear();
+  $("songList").replaceChildren();
+  $("songList").scrollTop = 0;   // 切換清單時從頂端開始
+  updateJumpBtn();
+  $("listMsg").hidden = false;
+  $("listMsg").className = "list-msg";
+  $("listMsg").textContent = "載入中…";
+  markSelectedChip();
+  renderViewHead();
+  loadView();
+}
+
+function renderViewHead() {
+  const isPl = view.type === "playlist";
+  if (!isPl) viewName = LIBRARY_LABEL;
+  $("viewTitle").textContent = viewName;
+  $("viewTitle").title = viewName;
+  $("playViewBtn").hidden = !isPl;
+  $("renameViewBtn").hidden = !isPl;
+  $("deleteViewBtn").hidden = !isPl;
+  refreshButtons();
+}
+
+/* =======================
+ * Song list（目前檢視）
+ * ======================= */
+async function loadView() {
+  if (viewLoading) return;
+  viewLoading = true;
+  const target = viewKey(view);
+  try {
+    const url = view.type === "library" ? "/api/list" : `/api/playlists/${encodeURIComponent(view.id)}`;
+    const { res, data } = await fetchJson(url);
+    if (target !== viewKey(view)) return;   // 等待期間切換了檢視
+    if (view.type === "playlist" && res.status === 404) {
+      toast("這個播放清單已不存在", true);
+      selectView({ type: "library" });
+      loadNav();
+      return;
+    }
+    if (!res.ok || !data) throw new Error((data && data.error) || `HTTP ${res.status}`);
+    if (view.type === "library") {
+      if (!Array.isArray(data)) throw new Error("unexpected response");
+      songs = data;
+      libraryCount = data.length;
+    } else {
+      songs = data.songs || [];
+      viewName = data.name;
+    }
+    renderViewHead();
+    renderList();
+  } catch (e) {
+    if (target === viewKey(view)) showListError(e.name === "AbortError" ? "逾時" : e.message);
+  } finally {
+    viewLoading = false;
+    if (target !== viewKey(view)) loadView();
+  }
+}
+
+function showListError(reason) {
+  const msg = $("listMsg");
+  msg.hidden = false;
+  msg.className = "list-msg error";
+  msg.textContent = `清單載入失敗：${reason}`;
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "重試";
+  retry.addEventListener("click", loadView);
+  msg.appendChild(retry);
+}
+
+function buildRow(item) {
+  const title = item.title || "(沒有標題)";
+  const li = document.createElement("li");
+  li.className = "song";
+  li.dataset.search = `${title} ${item.vid || ""}`.toLowerCase();
+
+  const main = document.createElement("button");
+  main.type = "button";
+  main.className = "song-main";
+  main.title = `${title}\n${item.url || ""}`;
+  main.appendChild(makeThumb(item.vid, `${title} 縮圖`));
+  const titleEl = document.createElement("span");
+  titleEl.className = "song-title";
+  titleEl.textContent = title;
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  main.append(titleEl, badge);
+  main.addEventListener("click", () => playUrl(item.url, title));
+
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "song-more";
+  more.textContent = "⋯";
+  more.title = "更多操作";
+  more.setAttribute("aria-label", `更多操作：${title}`);
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openRowMenu(more, item, title);
+  });
+
+  li.append(main, more);
+  rows.set(item.vid, { li, badge });
+  return li;
+}
+
+function renderList() {
+  rows.clear();
+  const frag = document.createDocumentFragment();
+  songs.forEach((item) => frag.appendChild(buildRow(item)));
+  const list = $("songList");
+  const keep = list.scrollTop;   // 同一個清單重新載入（例如下載完成）時保留捲動位置
+  list.replaceChildren(frag);
+  list.scrollTop = keep;
+  applyFilter();
+  highlightCurrent();
+}
+
+function applyFilter() {
+  const q = $("search").value.trim().toLowerCase();
+  let shown = 0;
+  for (const { li } of rows.values()) {
+    const match = !q || li.dataset.search.includes(q);
+    li.hidden = !match;
+    if (match) shown++;
+  }
+  $("count").textContent = q ? `${shown} / ${songs.length} 首` : `${songs.length} 首`;
+  updateJumpBtn();
+
+  const msg = $("listMsg");
+  msg.className = "list-msg";
+  msg.hidden = shown > 0;
+  if (songs.length === 0) {
+    msg.textContent = view.type === "library"
+      ? "還沒有歌曲，貼上 YouTube 網址開始播放"
+      : "這個播放清單還沒有歌曲。到「全部歌曲」按歌曲旁的 ⋯ 加入。";
+  } else {
+    msg.textContent = "找不到符合的歌曲";
+  }
+}
+
+/* =======================
+ * Row menu
+ * ======================= */
+function menuItem(text, onClick, className) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "menu-item" + (className ? " " + className : "");
+  btn.setAttribute("role", "menuitem");
+  btn.textContent = text;
+  btn.title = text;
+  btn.addEventListener("click", () => {
+    closeMenu();
+    onClick();
+  });
+  return btn;
+}
+
+function menuText(className, text) {
+  const div = document.createElement("div");
+  div.className = className;
+  div.textContent = text;
+  return div;
+}
+
+function openRowMenu(trigger, item, title) {
+  const menu = $("rowMenu");
+  if (menuTrigger === trigger && !menu.hidden) {
+    closeMenu();
+    return;
+  }
+  closeMenu();
+  const children = [];
+  if (view.type === "library") {
+    children.push(menuText("menu-label", "加入播放清單"));
+    if (playlists.length === 0) {
+      children.push(menuText("menu-note", "還沒有播放清單"));
+      children.push(menuItem("＋ 新增播放清單", () => openPlForm({ mode: "create" })));
+    } else {
+      for (const pl of playlists) {
+        children.push(menuItem(pl.name, () => addToPlaylist(pl, item.vid, title)));
+      }
+    }
+    const sep = document.createElement("div");
+    sep.className = "menu-sep";
+    children.push(sep);
+    children.push(menuItem("刪除歌曲", () => deleteSong(item.vid, title), "danger"));
+  } else {
+    // 播放清單內只提供移除（不刪除歌曲本身），避免誤刪
+    children.push(menuItem("從播放清單移除", () => removeFromPlaylist(item.vid, title)));
+  }
+  menu.replaceChildren(...children);
+  menu.hidden = false;
+  menuTrigger = trigger;
+  trigger.setAttribute("aria-expanded", "true");
+  positionMenu();
+  const first = menu.querySelector(".menu-item");
+  if (first) first.focus({ preventScroll: true });
+}
+
+// 捲動（整頁或歌曲清單內部）/ 視窗大小改變（手機網址列收合也會觸發）時
+// 跟著按鈕重新定位，按鈕捲出可見範圍才關閉
+function positionMenu() {
+  const menu = $("rowMenu");
+  if (menu.hidden || !menuTrigger || !menuTrigger.isConnected) return;
+  const r = menuTrigger.getBoundingClientRect();
+  const box = menuTrigger.closest(".songs");
+  const clip = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+  const visTop = Math.max(0, clip.top);
+  const visBottom = Math.min(window.innerHeight, clip.bottom);
+  if (r.bottom < visTop || r.top > visBottom) {
+    closeMenu();
+    return;
+  }
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
+  let top = r.bottom + 4;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function closeMenu() {
+  const menu = $("rowMenu");
+  if (menu.hidden) return;
+  menu.hidden = true;
+  menu.replaceChildren();
+  if (menuTrigger) {
+    menuTrigger.setAttribute("aria-expanded", "false");
+    menuTrigger = null;
+  }
+}
+
+/* =======================
+ * Playlist form（新增 / 重新命名）
+ * ======================= */
+function openPlForm(mode) {
+  plFormMode = mode;
+  const isRename = mode.mode === "rename";
+  $("plFormLabel").textContent = isRename ? `重新命名「${viewName}」` : "新增播放清單";
+  $("plSubmit").textContent = isRename ? "儲存" : "建立";
+  $("plName").value = isRename ? viewName : "";
+  $("plForm").hidden = false;
+  $("plName").focus();
+  $("plName").select();
+}
+
+function closePlForm() {
+  plFormMode = null;
+  $("plForm").hidden = true;
+}
+
+async function submitPlForm(e) {
+  e.preventDefault();
+  if (!plFormMode || busy.pl) return;
+  const name = $("plName").value.trim();
+  if (!name) {
+    toast("請輸入播放清單名稱", true);
+    return;
+  }
+  if (plFormMode.mode === "create") {
+    const data = await command("/api/playlists", { name }, { busyKey: "pl", pending: "建立中…", success: `已建立「${name}」` });
+    if (data) {
+      closePlForm();
+      await loadNav();
+      selectView({ type: "playlist", id: data.id });
+    }
+  } else {
+    const id = plFormMode.id;
+    const data = await command(`/api/playlists/${encodeURIComponent(id)}/rename`, { name },
+      { busyKey: "pl", pending: "儲存中…", success: "已重新命名" });
+    if (data) {
+      closePlForm();
+      if (view.type === "playlist" && view.id === id) {
+        viewName = data.name;
+        renderViewHead();
+      }
+      loadNav();
+    }
+  }
+}
+
+/* =======================
+ * Commands（只在使用者操作時送出）
+ * ======================= */
+async function command(url, body, { busyKey, pending, success }) {
+  if (busyKey) busy[busyKey] = true;
+  refreshButtons();
+  if (pending) toast(pending);
+  try {
+    const { res, data } = await fetchJson(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+    if (!res.ok || !data || data.ok === false) {
+      toast(`失敗：${(data && data.error) || "HTTP " + res.status}`, true);
+      return null;
+    }
+    if (data.ignored) toast("已經換到下一首了");
+    else if (success) toast(success);
+    return data;
+  } catch (e) {
+    toast(e.name === "AbortError" ? "失敗：逾時" : "失敗：無法連線", true);
+    return null;
+  } finally {
+    if (busyKey) busy[busyKey] = false;
+    refreshButtons();
+    pollStatus();
+  }
+}
+
+function playUrl(url, title) {
+  if (busy.play) return;
+  return command("/api/play", { yurl: url }, {
+    busyKey: "play",
+    pending: title ? `開始播放：${title}` : "開始播放…",
+  });
+}
+
+function playAll() {
+  command("/api/play_all", {}, { busyKey: "playAll", pending: "開始全部播放…" });
+}
+
+function playView() {
+  if (view.type !== "playlist") return;
+  command(`/api/playlists/${encodeURIComponent(view.id)}/play`, {},
+    { busyKey: "playAll", pending: `開始播放「${viewName}」…` });
+}
+
+function next() {
+  // 帶上目前看到的 index；後端若已自動換歌，這次 Next 會被忽略，避免連跳兩首
+  const body = lastStatus ? { index: lastStatus.index } : {};
+  command("/api/next", body, { busyKey: "next", pending: "下一首…" });
+}
+
+function stop() {
+  command("/api/stop", {}, { busyKey: "stop", pending: "停止中…", success: "已停止" });
+}
+
+async function deleteSong(vid, title) {
+  if (busy.del) return;
+  if (!confirm(`刪除歌曲「${title}」？\n（會從全部歌曲和所有播放清單移除，並刪除音檔）`)) return;
+  const data = await command("/api/delete", { vid }, { busyKey: "del", pending: "刪除中…", success: "已刪除" });
+  if (data) {
+    loadView();
+    loadNav();
+  }
+}
+
+async function addToPlaylist(pl, vid, title) {
+  const data = await command(`/api/playlists/${encodeURIComponent(pl.id)}/songs`, { vid },
+    { busyKey: "pl", pending: "加入中…" });
+  if (!data) return;
+  toast(data.already_exists ? `「${title}」已經在「${pl.name}」裡` : `已加入「${pl.name}」`);
+  loadNav();
+}
+
+async function removeFromPlaylist(vid, title) {
+  if (view.type !== "playlist") return;
+  const data = await command(`/api/playlists/${encodeURIComponent(view.id)}/songs/remove`, { vid },
+    { busyKey: "pl", pending: "移除中…", success: `已從「${viewName}」移除` });
+  if (data) {
+    loadView();
+    loadNav();
+  }
+}
+
+async function deleteViewPlaylist() {
+  if (view.type !== "playlist") return;
+  const id = view.id;
+  if (!confirm(`刪除播放清單「${viewName}」？\n（只刪除清單，歌曲不會被刪除）`)) return;
+  const data = await command(`/api/playlists/${encodeURIComponent(id)}/delete`, {},
+    { busyKey: "pl", pending: "刪除中…", success: "已刪除播放清單" });
+  if (data) {
+    closePlForm();
+    selectView({ type: "library" });
+    loadNav();
+  }
+}
+
+/* =======================
+ * Init
+ * ======================= */
+document.addEventListener("DOMContentLoaded", async () => {
+  $("playAllBtn").addEventListener("click", playAll);
+  $("nextBtn").addEventListener("click", next);
+  $("stopBtn").addEventListener("click", stop);
+  $("playViewBtn").addEventListener("click", playView);
+  $("renameViewBtn").addEventListener("click", () => {
+    if (view.type === "playlist") openPlForm({ mode: "rename", id: view.id });
+  });
+  $("deleteViewBtn").addEventListener("click", deleteViewPlaylist);
+  $("plForm").addEventListener("submit", submitPlForm);
+  $("plCancel").addEventListener("click", closePlForm);
+  $("search").addEventListener("input", applyFilter);
+  $("logBox").addEventListener("toggle", pollOutput);
+  $("audioBox").addEventListener("toggle", () => {
+    if ($("audioBox").open) {
+      setAudioMsg("", "");
+      loadAudio(true);
+    }
+  });
+  $("audioApply").addEventListener("click", applyAudio);
+  $("audioTest").addEventListener("click", testAudio);
+  $("urlForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("yurl");
+    const url = input.value.trim();
+    if (!url) {
+      toast("請貼上 YouTube 網址", true);
+      return;
+    }
+    if (await playUrl(url)) input.value = "";
+  });
+  document.addEventListener("click", (e) => {
+    if (!$("rowMenu").hidden && !$("rowMenu").contains(e.target)) closeMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closeMenu();
+      if (!$("plForm").hidden) closePlForm();
+    }
+  });
+  window.addEventListener("resize", positionMenu);
+  // capture：scroll 事件不會冒泡，這樣整頁和歌曲清單內部的捲動都收得到
+  document.addEventListener("scroll", positionMenu, { passive: true, capture: true });
+  $("jumpBtn").addEventListener("click", jumpToCurrent);
+  // 回到前景時立刻重畫一次後端狀態（只更新畫面）
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") pollStatus();
+  });
+
+  const saved = storageGet(VIEW_KEY);
+  if (saved && saved.startsWith("playlist:")) view = { type: "playlist", id: saved.slice(9) };
+  renderViewHead();
+
+  await Promise.all([pollStatus(), loadView(), loadNav(), loadAudio(true)]);
+  setInterval(pollStatus, STATUS_POLL_MS);
+  setInterval(pollOutput, STATUS_POLL_MS);
+  setInterval(() => {
+    loadView();
+    loadNav();
+  }, LIST_REFRESH_MS);
+});
+</script>
+</body>
+</html>
