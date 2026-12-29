@@ -2,6 +2,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ME_KEY } from '@/features/auth/useAuth'
 import { familyKeys } from '@/features/family/hooks'
+import { BASE_PATH } from '@/utils/basePath'
 import { notificationKeys } from './hooks'
 
 /**
@@ -26,7 +27,7 @@ export interface RealtimeOptions {
 }
 
 export function realtimeUrl(loc: Pick<Location, 'protocol' | 'host'> = window.location): string {
-  return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/api/ws`
+  return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${BASE_PATH}/api/ws`
 }
 
 type ServerEvent =

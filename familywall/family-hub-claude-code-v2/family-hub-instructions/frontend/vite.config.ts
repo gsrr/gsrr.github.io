@@ -3,7 +3,11 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'node:path'
 
+// Sub-path the app is served under, e.g. APP_BASE_PATH=/familywall (empty = domain root).
+const basePath = (process.env.APP_BASE_PATH ?? '').replace(/^\/+|\/+$/g, '')
+
 export default defineConfig({
+  base: basePath ? `/${basePath}/` : '/',
   plugins: [react()],
   resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
   server: {

@@ -7,6 +7,7 @@ import { ToastProvider } from './components/Toast'
 import { TooltipProvider } from './components/ui/tooltip'
 import { ME_KEY } from './features/auth/useAuth'
 import { ApiError } from './services/api'
+import { BASE_PATH } from './utils/basePath'
 import './index.css'
 
 /** Any 401 means the session ended: drop the cached user so RequireAuth redirects to /login. */
@@ -29,7 +30,7 @@ export const queryClient: QueryClient = new QueryClient({
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <BrowserRouter basename={BASE_PATH || '/'} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <TooltipProvider delayDuration={400}>
           <ToastProvider>
             <App />

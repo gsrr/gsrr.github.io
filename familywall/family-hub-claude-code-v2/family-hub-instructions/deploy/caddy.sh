@@ -11,6 +11,8 @@
 #   - APP_ORIGIN in .env is https://<domain> (no IP address, no port)
 #   - the domain's DNS points to this host; ports 80 and 443 reachable from the Internet
 #   - ports 80/443 not used by another program (nginx, Apache, ...)
+# With APP_BASE_PATH (e.g. /familywall) in .env the app is served under that path only, and the rest
+# of the domain redirects to HOME_REDIRECT_URL (or to the app when that is empty).
 # It adds www.<domain> (redirect to <domain>) when that name resolves to the same address.
 # An existing /etc/caddy/Caddyfile is backed up; a custom one written by someone else is never
 # overwritten (the script stops and prints the block to add by hand).
@@ -23,7 +25,7 @@ CHECK_ONLY=0
 case "${1:-}" in
   --check) CHECK_ONLY=1 ;;
   "") ;;
-  -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
   *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
 esac
 
@@ -38,6 +40,15 @@ say "HTTPS (Caddy): checking"
 ORIGIN=$(sed -n 's/^APP_ORIGIN=//p' .env | tail -n 1)
 PORT=$(sed -n 's/^HTTP_PORT=//p' .env | tail -n 1); PORT=${PORT:-8080}
 BIND=$(sed -n 's/^BIND_ADDRESS=//p' .env | tail -n 1); BIND=${BIND:-127.0.0.1}
+BASE=$(sed -n 's/^APP_BASE_PATH=//p' .env | tail -n 1)
+HOME_URL=$(sed -n 's/^HOME_REDIRECT_URL=//p' .env | tail -n 1)
+if [ -n "$BASE" ]; then
+  echo "$BASE" | grep -Eq '^/[A-Za-z0-9_-]+$' || die "APP_BASE_PATH must look like /familywall (now: '$BASE')"
+fi
+if [ -n "$HOME_URL" ]; then
+  [ -n "$BASE" ] || die "HOME_REDIRECT_URL needs APP_BASE_PATH (otherwise the app itself is the home page)"
+  echo "$HOME_URL" | grep -Eq '^https?://[A-Za-z0-9.:/_-]+$' || die "HOME_REDIRECT_URL is not a plain http(s) URL: $HOME_URL"
+fi
 case "$ORIGIN" in
   https://*) HOST=${ORIGIN#https://} ;;
   *) die "APP_ORIGIN must start with https:// for --caddy (now: '${ORIGIN}')" ;;
@@ -77,8 +88,23 @@ else
 fi
 
 # the block this script writes
+if [ -n "$BASE" ]; then
+  # temporary (302) redirects: browsers do not cache them, so this can be changed later.
+  # @old: bookmarks from when the app was served at the domain root.
+  SITE="    redir $BASE $BASE/ 302
+    @old path /families/* /login /register
+    redir @old $BASE{uri} 302
+    handle_path $BASE/* {
+        reverse_proxy 127.0.0.1:$PORT
+    }
+    handle {
+        redir * ${HOME_URL:-$BASE/} 302
+    }"
+else
+  SITE="    reverse_proxy 127.0.0.1:$PORT"
+fi
 BLOCK="$HOST {
-    reverse_proxy 127.0.0.1:$PORT${CADDY_TLS_INTERNAL:+
+$SITE${CADDY_TLS_INTERNAL:+
     tls internal}
 }"
 [ -n "$WWW" ] && BLOCK="$BLOCK
@@ -103,7 +129,8 @@ fi
 
 echo "   domain        : $HOST${WWW:+ (+ $WWW redirect)}"
 echo "   resolves to   : $HOST_IP (must be this server's public address)"
-echo "   forwards to   : 127.0.0.1:$PORT"
+echo "   forwards to   : 127.0.0.1:$PORT${BASE:+ (only $BASE/)}"
+[ -z "$BASE" ] || echo "   home page     : redirects to ${HOME_URL:-$BASE/}"
 echo "   caddy         : $(command -v caddy > /dev/null && caddy version | cut -d' ' -f1 || echo 'not installed: will be installed')"
 echo "   $CADDYFILE: $CF_STATE"
 [ "$BIND" = 127.0.0.1 ] || echo "   warning: the app also listens on $BIND:$PORT; with Caddy it should be 127.0.0.1 (drop --lan)"
@@ -153,22 +180,25 @@ systemctl enable caddy > /dev/null 2>&1 || true
 if systemctl is-active --quiet caddy; then systemctl reload caddy; else systemctl start caddy; fi
 
 # ---------------------------------------------------------------- verify
-say "waiting for the certificate and checking https://$HOST (up to 2 minutes)"
+say "waiting for the certificate and checking https://$HOST$BASE (up to 2 minutes)"
 CURL_TLS=""
 [ -n "${CADDY_TLS_INTERNAL:-}" ] && CURL_TLS="-k"
 OK=0 i=0
 while [ $i -lt 24 ]; do
-  if curl -sf $CURL_TLS -m 5 --resolve "$HOST:443:127.0.0.1" "https://$HOST/api/health" 2> /dev/null | grep -q '"database":"ok"'; then
+  if curl -sf $CURL_TLS -m 5 --resolve "$HOST:443:127.0.0.1" "https://$HOST$BASE/api/health" 2> /dev/null | grep -q '"database":"ok"'; then
     OK=1; break
   fi
   i=$((i + 1)); sleep 5
 done
 if [ "$OK" != 1 ]; then
   journalctl -u caddy -n 25 --no-pager 2> /dev/null | sed 's/^/   | /' || true
-  die "https://$HOST is not working yet. Usual causes: ports 80/443 closed in the firewall /
+  die "https://$HOST$BASE is not working yet. Usual causes: ports 80/443 closed in the firewall /
 AWS Security Group, or DNS not pointing to this server. Fix it and rerun: sh deploy/caddy.sh"
 fi
-echo "   https://$HOST/api/health ok (certificate trusted)"
+echo "   https://$HOST$BASE/api/health ok (certificate trusted)"
+if [ -n "$BASE" ]; then
+  echo "   https://$HOST/ redirects to $(curl -s $CURL_TLS -m 5 -o /dev/null -w '%{redirect_url}' --resolve "$HOST:443:127.0.0.1" "https://$HOST/")"
+fi
 if command -v openssl > /dev/null; then
   echo "   certificate: $(echo | openssl s_client -connect 127.0.0.1:443 -servername "$HOST" 2> /dev/null \
     | openssl x509 -noout -issuer -enddate 2> /dev/null | tr '\n' ' ')"

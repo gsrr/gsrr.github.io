@@ -37,6 +37,9 @@ Copy the project folder to a Linux host with Docker + Compose v2, then:
 # public HTTPS with automatic certificate (root, Debian/Ubuntu; installs and configures Caddy)
 sh deploy/deploy.sh --origin https://family.example.com --interest-month 2026-12 --caddy
 
+# under a sub-path, with the domain's home page redirected to another site
+sh deploy/deploy.sh --origin https://kyotozuiryu.com --base-path /familywall --home-redirect https://dybjtec.com/ --caddy
+
 # behind your own HTTPS reverse proxy (see deploy/Caddyfile.example)
 sh deploy/deploy.sh --origin https://family.example.com --interest-month 2026-12
 
@@ -109,6 +112,8 @@ accounts and no demo data. The first user of a family becomes its admin.
 | `BIND_ADDRESS` | `127.0.0.1` | Host interface for the published port. Keep loopback behind a reverse proxy |
 | `HTTP_PORT` | `8080` | Host port for the frontend |
 | `APP_ORIGIN` | `http://localhost:8080` | Browser origin(s) allowed for state-changing requests (CSRF check). Comma-separated list allowed |
+| `APP_BASE_PATH` | empty | Sub-path the app is served under, e.g. `/familywall` (empty = domain root). Built into the frontend, so rebuild after changing it. The reverse proxy must strip the prefix (`deploy/caddy.sh` does). `APP_ORIGIN` stays without a path |
+| `HOME_REDIRECT_URL` | empty | Used by `deploy/caddy.sh` with `APP_BASE_PATH`: where the rest of the domain redirects (302). Empty = to the app |
 | `COOKIE_SECURE` | `false` | Must be `true` when served over HTTPS |
 
 Optional backend variables (add them under `backend.environment` if needed): `SESSION_TTL_HOURS`

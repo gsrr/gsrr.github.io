@@ -11,7 +11,7 @@
 | OpenAPI 3.1 schema (generated, external operations only) | http://localhost:8082/api/v1/openapi.json |
 | Instructions for AI assistants | http://localhost:8082/api/v1/ai-instructions.md |
 
-Future production base URL: `https://kyotozuiryu.com/api/v1`. It is **not** deployed there.
+Future production base URL: `https://kyotozuiryu.com/familywall/api/v1`. It is **not** deployed there.
 
 ## 1. Start the isolated test environment
 

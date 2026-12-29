@@ -8,6 +8,8 @@
 #
 # Options:
 #   --origin URL           address users type in the browser (required on first install)
+#   --base-path /PATH      serve the app under a sub-path of the origin, e.g. /familywall ("/" = root)
+#   --home-redirect URL    with --base-path and --caddy: redirect the domain's home page to URL
 #   --port N               host port of the web app (default 8080)
 #   --lan                  listen on all interfaces (BIND_ADDRESS=0.0.0.0); default 127.0.0.1
 #   --registration MODE    canvas : Canvas game only, no email (default when no SMTP is configured)
@@ -34,10 +36,12 @@ set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
-ORIGIN="" PORT="" LAN=0 REG="" MONTH="" NOINT=0 RESTORE="" YES=0 CADDY=0
+ORIGIN="" PORT="" LAN=0 REG="" MONTH="" NOINT=0 RESTORE="" YES=0 CADDY=0 BASE_PATH="" HOME_URL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --origin) ORIGIN=${2:?}; shift 2 ;;
+    --base-path) BASE_PATH=${2:?}; shift 2 ;;
+    --home-redirect) HOME_URL=${2:?}; shift 2 ;;
     --port) PORT=${2:?}; shift 2 ;;
     --lan) LAN=1; shift ;;
     --registration) REG=${2:?}; shift 2 ;;
@@ -46,7 +50,7 @@ while [ $# -gt 0 ]; do
     --caddy) CADDY=1; shift ;;
     --restore) RESTORE=${2:?}; shift 2 ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -66,6 +70,12 @@ if [ -n "$MONTH" ]; then
 fi
 if [ -n "$PORT" ]; then
   echo "$PORT" | grep -Eq '^[0-9]{2,5}$' || die "--port must be a number"
+fi
+if [ -n "$BASE_PATH" ] && [ "$BASE_PATH" != / ]; then
+  echo "$BASE_PATH" | grep -Eq '^/[A-Za-z0-9_-]+$' || die "--base-path must look like /familywall"
+fi
+if [ -n "$HOME_URL" ]; then
+  echo "$HOME_URL" | grep -Eq '^https?://[A-Za-z0-9.:/_-]+$' || die "--home-redirect must be a plain http(s) URL"
 fi
 if [ "$CADDY" = 1 ] && [ "$LAN" = 1 ]; then
   die "--caddy and --lan do not go together (Caddy is the public entry; the app stays on 127.0.0.1)"
@@ -112,6 +122,9 @@ if [ -n "$ORIGIN" ]; then
     *) set_env COOKIE_SECURE false ;;
   esac
 fi
+if [ "$BASE_PATH" = / ]; then set_env APP_BASE_PATH ""
+elif [ -n "$BASE_PATH" ]; then set_env APP_BASE_PATH "$BASE_PATH"; fi
+[ -n "$HOME_URL" ] && set_env HOME_REDIRECT_URL "$HOME_URL"
 [ -n "$PORT" ] && set_env HTTP_PORT "$PORT"
 if [ "$LAN" = 1 ]; then set_env BIND_ADDRESS 0.0.0.0
 elif [ "$FIRST_INSTALL" = 1 ]; then set_env BIND_ADDRESS 127.0.0.1; fi
@@ -154,6 +167,7 @@ fi
 
 # ---------------------------------------------------------------- summary + confirmation
 APP_ORIGIN=$(get_env APP_ORIGIN)
+APP_BASE_PATH=$(get_env APP_BASE_PATH)
 BIND=$(get_env BIND_ADDRESS)
 HTTP_PORT=$(get_env HTTP_PORT)
 INTEREST="off"
@@ -162,7 +176,7 @@ say "about to deploy"
 cat <<EOF
    folder        : $ROOT
    compose project: $(basename "$ROOT")
-   browser URL   : $APP_ORIGIN
+   browser URL   : $APP_ORIGIN$APP_BASE_PATH
    listens on    : ${BIND:-127.0.0.1}:${HTTP_PORT:-8080}
    https cookies : $(get_env COOKIE_SECURE)
    registration  : $REG
@@ -212,7 +226,7 @@ fi
 
 say "done"
 cat <<EOF
-   Open $APP_ORIGIN and register the first account (no default accounts exist).
+   Open $APP_ORIGIN$APP_BASE_PATH and register the first account (no default accounts exist).
    Backups : sh deploy/backup.sh   (copy the files to another machine)
    Logs    : docker compose logs -f backend
 EOF

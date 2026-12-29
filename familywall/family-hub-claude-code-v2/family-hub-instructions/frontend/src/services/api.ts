@@ -1,4 +1,5 @@
 /** Same-origin JSON client: session cookie + double-submit CSRF header. */
+import { BASE_PATH } from '@/utils/basePath'
 
 export class ApiError extends Error {
   status: number
@@ -25,7 +26,7 @@ async function csrfToken(): Promise<string> {
   const existing = readCookie(CSRF_COOKIE)
   if (existing) return existing
   if (!csrfPromise) {
-    csrfPromise = fetch('/api/auth/csrf', { credentials: 'same-origin' })
+    csrfPromise = fetch(`${BASE_PATH}/api/auth/csrf`, { credentials: 'same-origin' })
       .then((r) => r.json())
       .then((d: { csrf_token: string }) => d.csrf_token)
       .finally(() => {
@@ -53,7 +54,7 @@ export async function request<T>(
   body?: unknown,
   query?: Query,
 ): Promise<T> {
-  const url = new URL(`/api${path}`, window.location.origin)
+  const url = new URL(`${BASE_PATH}/api${path}`, window.location.origin)
   if (query) {
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v))
